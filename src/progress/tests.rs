@@ -206,27 +206,6 @@ mod message {
     use super::*;
 
     #[test]
-    fn gets_filtered_by_min_priority_level() {
-        let (observer, erased_observer) = SpyObserver::new();
-
-        let (progress, _reporter) = Progress::new(Task::default(), erased_observer);
-
-        progress.set_min_priority_level(Some(PriorityLevel::Warn));
-
-        for level in PriorityLevel::ALL {
-            progress.message(|| "test", level);
-        }
-
-        let expected_levels = [PriorityLevel::Warn, PriorityLevel::Error];
-
-        for event in observer.message_events() {
-            if !expected_levels.contains(&event.priority) {
-                panic!("unexpected priority level: {:?}", event.priority);
-            }
-        }
-    }
-
-    #[test]
     fn gets_delivered() {
         let (observer, erased_observer) = SpyObserver::new();
 

@@ -14,7 +14,6 @@ use parking_lot::RwLock;
 use crate::{
     event::Event,
     generation::AtomicGeneration,
-    priority::{global_min_priority_level, AtomicPriorityLevel},
     report::Report,
     task::{State, Task},
     DetachmentEvent, Generation, MessageEvent, PriorityLevel, UpdateEvent,
@@ -138,8 +137,6 @@ struct ProgressState {
 
 /// The progress' atomic state.
 struct ProgressAtomicState {
-    /// The minimum priority level.
-    min_priority_level: AtomicPriorityLevel,
     /// The task's current generation.
     last_change: AtomicGeneration,
 }
@@ -213,13 +210,9 @@ impl Progress {
 
         let state = RwLock::new(ProgressState { task, observer });
 
-        let min_priority_level = AtomicPriorityLevel::from(PriorityLevel::MIN);
         let last_change = AtomicGeneration::from(Generation::MIN);
 
-        let atomic_state = ProgressAtomicState {
-            min_priority_level,
-            last_change,
-        };
+        let atomic_state = ProgressAtomicState { last_change };
 
         Arc::new(Self {
             id,
@@ -367,61 +360,12 @@ impl Progress {
     }
 
     /// Emits a message event with a priority level of `level`.
-    ///
-    /// # Filtering
-    ///
-    /// By default, `Progress` emits all message events with a minimum priority level of `trace`.
-    ///
-    /// The `SITREP_PRIORITY` environment variable controls filtering with the syntax:
-    ///
-    /// ```terminal
-    /// SITREP_PRIORITY=[level]
-    /// ```
     pub fn message<T>(self: &Arc<Self>, message: impl FnOnce() -> T, level: PriorityLevel)
     where
         T: Into<Cow<'static, str>>,
     {
-        if level < self.min_priority_level() {
-            return;
-        }
-
         let state = self.state.read();
         self.emit_message_event(&*state.observer, message().into(), level);
-    }
-
-    /// Overrides the global minimum priority level.
-    ///
-    /// # Global default
-    ///
-    /// By default the minimum priority level is `PriorityLevel::Trace`.
-    ///
-    /// # Global environment override
-    ///
-    /// The `SITREP_PRIORITY` environment variable allows for overriding with the syntax:
-    ///
-    /// ```terminal
-    /// SITREP_PRIORITY=[level]
-    /// ```
-    ///
-    /// where `level` is one of `[trace, debug, info, warn, error]`.
-    pub fn set_min_priority_level(&self, level: Option<PriorityLevel>) {
-        self.atomic_state
-            .min_priority_level
-            .store(level, Ordering::Relaxed)
-    }
-
-    /// Returns the effective minimum priority level.
-    ///
-    /// If no local level has been overridden it returns
-    /// a fallback in the following order of precedence:
-    ///
-    /// - environment (i.e. `SITREP_PRIORITY=[level]`)
-    /// - default (i.e. `PriorityLevel::Trace`)
-    pub fn min_priority_level(&self) -> PriorityLevel {
-        self.atomic_state
-            .min_priority_level
-            .load(Ordering::Relaxed)
-            .unwrap_or_else(global_min_priority_level)
     }
 
     /// Sets the task's label to `label`.
