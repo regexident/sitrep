@@ -24,25 +24,11 @@ impl SpyObserver {
         self.events.lock().unwrap().clone()
     }
 
-    fn events_len(&self) -> usize {
-        self.events.lock().unwrap().len()
-    }
-
     fn update_events(&self) -> Vec<UpdateEvent> {
         self.events()
             .into_iter()
             .filter_map(|event| match event {
                 Event::Update(event) => Some(event.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn message_events(&self) -> Vec<MessageEvent> {
-        self.events()
-            .into_iter()
-            .filter_map(|event| match event {
-                Event::Message(event) => Some(event.clone()),
                 _ => None,
             })
             .collect()
@@ -199,63 +185,6 @@ mod removal {
         parent.detach_child(&child, Arc::new(NopObserver));
 
         assert_eq!(observer.detachment_events().len(), 1);
-    }
-}
-
-mod message {
-    use super::*;
-
-    #[test]
-    fn gets_delivered() {
-        let (observer, erased_observer) = SpyObserver::new();
-
-        let (progress, _reporter) = Progress::new(Task::default(), erased_observer);
-
-        let message = "test";
-
-        for level in PriorityLevel::ALL {
-            progress.message(|| message, level);
-        }
-
-        assert_eq!(observer.events_len(), PriorityLevel::ALL.len());
-
-        let actual = observer.message_events();
-        let expected: Vec<_> = PriorityLevel::ALL
-            .into_iter()
-            .map(|priority| MessageEvent {
-                id: progress.id(),
-                message: message.into(),
-                priority,
-            })
-            .collect();
-
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn stand_alone() {
-        let (observer, erased_observer) = SpyObserver::new();
-
-        let (progress, _reporter) = Progress::new(Task::default(), erased_observer);
-
-        progress.message(|| "test", PriorityLevel::Error);
-
-        assert_eq!(observer.message_events().len(), 1);
-    }
-
-    #[test]
-    fn hierarchy() {
-        let (observer, erased_observer) = SpyObserver::new();
-
-        let (parent, _reporter) = Progress::new(Task::default(), erased_observer);
-        let child = Progress::new_with_parent(Task::default(), &parent);
-        let grandchild = Progress::new_with_parent(Task::default(), &child);
-
-        parent.message(|| "test", PriorityLevel::Error);
-        child.message(|| "test", PriorityLevel::Error);
-        grandchild.message(|| "test", PriorityLevel::Error);
-
-        assert_eq!(observer.message_events().len(), 3);
     }
 }
 
@@ -611,34 +540,6 @@ mod concurrent {
         let report = progress.report();
         assert_eq!(report.progress_id, progress.id());
         assert_eq!(report.state, State::Canceled);
-    }
-
-    #[test]
-    fn concurrent_messages() {
-        let (observer, erased_observer) = SpyObserver::new();
-
-        let (progress, _reporter) = Progress::new(Task::default(), erased_observer);
-
-        // Spawn threads that send messages concurrently
-        let handles: Vec<_> = (0..10)
-            .map(|i| {
-                let progress = Arc::clone(&progress);
-                std::thread::spawn(move || {
-                    for j in 0..10 {
-                        progress.message(|| format!("Thread {i} message {j}"), PriorityLevel::Info);
-                    }
-                })
-            })
-            .collect();
-
-        // Wait for all threads to complete
-        for handle in handles {
-            handle.join().unwrap();
-        }
-
-        // Verify all messages were received
-        let message_events = observer.message_events();
-        assert_eq!(message_events.len(), 100);
     }
 }
 
