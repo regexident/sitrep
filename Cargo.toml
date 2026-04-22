@@ -34,11 +34,6 @@ deadlocks-debugger = ["parking_lot/deadlock_detection"]
 test-utils = []
 
 [[bench]]
-name = "message"
-harness = false
-required-features = ["test-utils"]
-
-[[bench]]
 name = "update"
 harness = false
 required-features = ["test-utils"]
