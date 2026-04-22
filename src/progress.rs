@@ -16,7 +16,7 @@ use crate::{
     generation::AtomicGeneration,
     report::Report,
     task::{State, Task},
-    DetachmentEvent, Generation, MessageEvent, PriorityLevel, UpdateEvent,
+    DetachmentEvent, Generation, UpdateEvent,
 };
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -309,65 +309,6 @@ impl Progress {
         self.id
     }
 
-    /// Emits a message event with a priority level of `MessageLevel::Error`.
-    ///
-    /// See [`message()`](method@message) for more info (e.g. filtering).
-    pub fn error<T>(self: &Arc<Self>, message: impl FnOnce() -> T)
-    where
-        T: Into<Cow<'static, str>>,
-    {
-        self.message(message, PriorityLevel::Error);
-    }
-
-    /// Emits a message event with a priority level of `MessageLevel::Warn`.
-    ///
-    /// See [`message()`](method@message) for more info (e.g. filtering).
-    pub fn warn<T>(self: &Arc<Self>, message: impl FnOnce() -> T)
-    where
-        T: Into<Cow<'static, str>>,
-    {
-        self.message(message, PriorityLevel::Warn);
-    }
-
-    /// Emits a message event with a priority level of `MessageLevel::Debug`.
-    ///
-    /// See [`message()`](method@message) for more info (e.g. filtering).
-    pub fn debug<T>(self: &Arc<Self>, message: impl FnOnce() -> T)
-    where
-        T: Into<Cow<'static, str>>,
-    {
-        self.message(message, PriorityLevel::Debug);
-    }
-
-    /// Emits a message event with a priority level of `MessageLevel::Info`.
-    ///
-    /// See [`message()`](method@message) for more info (e.g. filtering).
-    pub fn info<T>(self: &Arc<Self>, message: impl FnOnce() -> T)
-    where
-        T: Into<Cow<'static, str>>,
-    {
-        self.message(message, PriorityLevel::Info);
-    }
-
-    /// Emits a message event with a priority level of `MessageLevel::Trace`.
-    ///
-    /// See [`message()`](method@message) for more info (e.g. filtering).
-    pub fn trace<T>(self: &Arc<Self>, message: impl FnOnce() -> T)
-    where
-        T: Into<Cow<'static, str>>,
-    {
-        self.message(message, PriorityLevel::Trace);
-    }
-
-    /// Emits a message event with a priority level of `level`.
-    pub fn message<T>(self: &Arc<Self>, message: impl FnOnce() -> T, level: PriorityLevel)
-    where
-        T: Into<Cow<'static, str>>,
-    {
-        let state = self.state.read();
-        self.emit_message_event(&*state.observer, message().into(), level);
-    }
-
     /// Sets the task's label to `label`.
     ///
     /// # Performance
@@ -532,19 +473,6 @@ impl Progress {
 
             (last_change, overflow)
         }
-    }
-
-    fn emit_message_event(
-        self: &Arc<Self>,
-        observer: &dyn Observer,
-        message: Cow<'static, str>,
-        priority: PriorityLevel,
-    ) {
-        observer.observe(Event::Message(MessageEvent {
-            id: self.id(),
-            message,
-            priority,
-        }));
     }
 
     fn emit_update_event(self: &Arc<Self>, observer: &dyn Observer, id: ProgressId) {
