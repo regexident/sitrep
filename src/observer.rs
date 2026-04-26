@@ -1,6 +1,6 @@
 //! Observers of progress changes.
 
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 
 /// Types for observing changes of a progress tree.
 ///
@@ -12,24 +12,55 @@ pub trait Observer: Send + Sync {
     fn notify(&self);
 }
 
-/// Implementation of `Observer` based on `std::sync::mpsc::Sender`.
+/// Implementation of `Observer` based on a capacity-one `std::sync::mpsc` channel.
+///
+/// Notifications coalesce: while one hint is pending, further hints are
+/// dropped. This keeps producers from blocking on a slow or absent receiver.
 #[derive(Clone, Debug)]
 pub struct StdMpscObserver {
-    /// The sending-half of std's channel type.
-    sender: Sender<()>,
+    /// The sending-half of std's synchronous channel type.
+    sender: SyncSender<()>,
+}
+
+impl StdMpscObserver {
+    /// Creates an observer and the receiver of its hints.
+    ///
+    /// The channel holds at most one pending hint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Progress, StdMpscObserver, Task};
+    ///
+    /// let (observer, receiver) = StdMpscObserver::channel();
+    /// let (progress, _reporter) = Progress::new(Task::default(), Arc::new(observer));
+    ///
+    /// progress.set_label(Some("loading".into()));
+    ///
+    /// assert_eq!(receiver.try_recv(), Ok(()));
+    /// ```
+    #[must_use]
+    pub fn channel() -> (Self, Receiver<()>) {
+        let (sender, receiver) = sync_channel(1);
+
+        (Self { sender }, receiver)
+    }
 }
 
 impl Observer for StdMpscObserver {
     fn notify(&self) {
-        #[cfg(feature = "tracing")]
-        if let Err(err) = self.sender.send(()) {
-            tracing::debug!(
-                error = ?err,
-                "Failed to send hint: receiver has been dropped. This is expected during shutdown."
-            );
+        match self.sender.try_send(()) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {}
+            Err(TrySendError::Disconnected(_)) => {
+                #[cfg(feature = "tracing")]
+                tracing::debug!(
+                    "Failed to send hint: receiver has been dropped. This is expected during shutdown."
+                );
+            }
         }
-        #[cfg(not(feature = "tracing"))]
-        let _ = self.sender.send(());
     }
 }
 
@@ -40,3 +71,6 @@ pub struct NopObserver;
 impl Observer for NopObserver {
     fn notify(&self) {}
 }
+
+#[cfg(test)]
+mod tests;
