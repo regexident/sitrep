@@ -24,7 +24,8 @@ Please make sure to add your changes to the appropriate categories:
 
 ### Changed
 
-- n/a
+- Changed return type of `Progress::new()` from `Weak<impl Reporter + Controller>` to `Weak<impl Reporter>`.
+- Removed the `parent` field from `Progress`'s `Debug` output.
 
 ### Deprecated
 
@@ -32,7 +33,23 @@ Please make sure to add your changes to the appropriate categories:
 
 ### Removed
 
-- n/a
+- Removed the `Controller` trait and `ControlError` type, including `get()`, `pause()`, `resume()`, `cancel()`, `is_cancelable()`, `is_pausable()`, `is_canceled()` & `is_paused()`.
+- Removed pausing and cancellation support:
+  - `Task` fields `is_cancelable` & `is_pausable` and corresponding `cancelable()` & `pausable()` builder methods.
+  - `Progress::set_cancelable()` & `Progress::set_pausable()`.
+- Removed message reporting and priority filtering:
+  - `Event::Message`, `MessageEvent` & `PriorityLevel`.
+  - `Progress::message()`, `error()`, `warn()`, `debug()`, `info()` & `trace()`.
+  - `Progress::set_min_priority_level()` & `min_priority_level()`.
+  - The `SITREP_PRIO` environment variable.
+- Removed generation-based incremental reporting:
+  - `Generation`, `Event::GenerationOverflow` & `Reporter::partial_report()`.
+  - `Report::last_change()`, `Report::to_pruned()` & `Report::into_pruned()`.
+- Removed progress tree attachment and detachment:
+  - `Event::Detachment`, `DetachmentEvent` & `DetachedObserver`.
+  - `Progress::attach_child()`, `Progress::detach_child()` & `Progress::detach_from_parent()`.
+- Removed progress tree introspection through `Progress::parent()`, `Progress::children()` & `Progress::child()`.
+- Removed `Progress` getters `label()`, `completed()`, `total()` & `state()`; read these values from `Report` instead.
 
 ### Fixed
 
