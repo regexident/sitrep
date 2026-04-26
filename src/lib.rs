@@ -15,7 +15,7 @@ pub use self::{
     observer::{NopObserver, Observer, StdMpscObserver},
     progress::{Progress, ProgressId},
     report::{Report, Reporter},
-    task::{Completion, State, Task},
+    task::{Completion, State, Task, TaskKind, TaskUpdate},
 };
 
 #[cfg(any(test, feature = "test-utils"))]
