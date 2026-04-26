@@ -65,29 +65,6 @@ impl Report {
         self.last_change
     }
 
-    /// Returns a pruned version with all subreports older than
-    /// `min_last_change` removed, or `None` if `self` itself is older.
-    pub fn to_pruned(&self, min_last_change: Generation) -> Option<Self> {
-        self.clone().into_pruned(min_last_change)
-    }
-
-    /// Consumes the `Report` and returns a pruned version with all subreports
-    /// older than `min_last_change` removed, or `None` if `self` itself is older.
-    pub fn into_pruned(mut self, min_last_change: Generation) -> Option<Self> {
-        if self.prune(min_last_change) {
-            Some(self)
-        } else {
-            None
-        }
-    }
-
-    fn prune(&mut self, min_last_change: Generation) -> bool {
-        self.subreports
-            .retain_mut(|report| report.prune(min_last_change));
-
-        self.last_change >= min_last_change
-    }
-
     fn completed(completed: usize, total: usize) -> usize {
         completed.min(total)
     }
@@ -110,96 +87,5 @@ impl Report {
 
     pub(crate) fn discrete(&self) -> (usize, usize) {
         (self.completed, self.total)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    mod to_pruned {
-        use super::*;
-
-        #[test]
-        fn prunes_self() {
-            let report = Report {
-                progress_id: ProgressId::new_unique(),
-                label: None,
-                completed: 0,
-                total: 0,
-                fraction: 0.0,
-                is_indeterminate: false,
-                state: State::Running,
-                subreports: vec![],
-                last_change: Generation(0),
-            };
-
-            assert_eq!(report.to_pruned(Generation(1)), None);
-        }
-
-        #[test]
-        fn prunes_subreports() {
-            let parent_id = ProgressId::new_unique();
-            let child_id = ProgressId::new_unique();
-            let grand_child_id = ProgressId::new_unique();
-
-            let report = Report {
-                progress_id: parent_id,
-                label: None,
-                completed: 0,
-                total: 0,
-                fraction: 0.0,
-                is_indeterminate: false,
-                state: State::Running,
-                subreports: vec![
-                    Report {
-                        progress_id: ProgressId::new_unique(),
-                        label: None,
-                        completed: 0,
-                        total: 0,
-                        fraction: 0.0,
-                        is_indeterminate: false,
-                        state: State::Running,
-                        subreports: vec![],
-                        last_change: Generation(1),
-                    },
-                    Report {
-                        progress_id: child_id,
-                        label: None,
-                        completed: 0,
-                        total: 0,
-                        fraction: 0.0,
-                        is_indeterminate: false,
-                        state: State::Running,
-                        subreports: vec![Report {
-                            progress_id: grand_child_id,
-                            label: None,
-                            completed: 0,
-                            total: 0,
-                            fraction: 0.0,
-                            is_indeterminate: false,
-                            state: State::Running,
-                            subreports: vec![],
-                            last_change: Generation(2),
-                        }],
-                        last_change: Generation(2),
-                    },
-                ],
-                last_change: Generation(2),
-            };
-
-            let parent = report.to_pruned(Generation(2)).unwrap();
-
-            assert_eq!(parent.progress_id, parent_id);
-            assert_eq!(parent.subreports.len(), 1);
-
-            let child = &parent.subreports[0];
-            assert_eq!(child.progress_id, child_id);
-            assert_eq!(child.subreports.len(), 1);
-
-            let grand_child = &child.subreports[0];
-            assert_eq!(grand_child.progress_id, grand_child_id);
-            assert_eq!(grand_child.subreports.len(), 0);
-        }
     }
 }
