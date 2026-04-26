@@ -20,12 +20,18 @@ Please make sure to add your changes to the appropriate categories:
 
 ### Added
 
-- n/a
+- Added `StdMpscObserver::channel()`, returning the observer and a `std::sync::mpsc::Receiver<()>`. Notifications coalesce, so producers never block on a slow or absent receiver.
+- Added `Clone` for `Progress`; each clone registers another writer in the shared session.
 
 ### Changed
 
-- Changed return type of `Progress::new()` from `Weak<impl Reporter + Controller>` to `Weak<impl Reporter>`.
-- Removed the `parent` field from `Progress`'s `Debug` output.
+- Replaced `Observer::observe(&self, Event)` with payload-free `Observer::notify(&self)`. A notification only signals that a fresh report may differ from one obtained earlier.
+- Turned `Reporter` from a trait into a concrete, cloneable struct that remains usable after the last `Progress` handle drops.
+- Changed return type of `Progress::new()` from `(Arc<Progress>, Weak<impl Reporter>)` to `(Progress, Reporter)`.
+- Changed `Progress::new_with_parent()` to take `&Progress` and return `Progress`.
+- Changed `Progress` setters and `update()` to take `&self` instead of `&Arc<Self>`.
+- Changed `Progress`'s `Debug` output to only include `id`.
+- Changed the observer lifecycle: the observer is released when the last `Progress` handle drops, and notifications are delivered after internal locks are released, so observers may re-enter the progress tree.
 
 ### Deprecated
 
@@ -33,6 +39,9 @@ Please make sure to add your changes to the appropriate categories:
 
 ### Removed
 
+- Removed `Event` and `UpdateEvent`; observer notifications are now payload-free.
+- Removed the `Reporter` implementation for `Progress`; obtain reports from the `Reporter` returned by `Progress::new()`.
+- Removed `StdMpscObserver`'s public `sender` field and its `From` conversions to and from `Sender<Event>`; use `StdMpscObserver::channel()`.
 - Removed the `Controller` trait and `ControlError` type, including `get()`, `pause()`, `resume()`, `cancel()`, `is_cancelable()`, `is_pausable()`, `is_canceled()` & `is_paused()`.
 - Removed pausing and cancellation support:
   - `Task` fields `is_cancelable` & `is_pausable` and corresponding `cancelable()` & `pausable()` builder methods.
