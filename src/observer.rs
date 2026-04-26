@@ -1,38 +1,35 @@
+//! Observers of progress changes.
+
 use std::sync::mpsc::Sender;
 
-use crate::{Event, Observer};
+/// Types for observing changes of a progress tree.
+///
+/// A notification is a hint that carries no task identity, order, or
+/// reconstruction data. It only means that a fresh report may differ from
+/// one obtained earlier.
+pub trait Observer: Send + Sync {
+    /// Signals that a fresh report may differ from one obtained earlier.
+    fn notify(&self);
+}
 
 /// Implementation of `Observer` based on `std::sync::mpsc::Sender`.
 #[derive(Clone, Debug)]
 pub struct StdMpscObserver {
     /// The sending-half of std's channel type.
-    pub sender: Sender<Event>,
-}
-
-impl From<Sender<Event>> for StdMpscObserver {
-    fn from(sender: Sender<Event>) -> Self {
-        Self { sender }
-    }
-}
-
-impl From<StdMpscObserver> for Sender<Event> {
-    fn from(observer: StdMpscObserver) -> Self {
-        observer.sender
-    }
+    sender: Sender<()>,
 }
 
 impl Observer for StdMpscObserver {
-    fn observe(&self, event: Event) {
+    fn notify(&self) {
         #[cfg(feature = "tracing")]
-        if let Err(err) = self.sender.send(event) {
+        if let Err(err) = self.sender.send(()) {
             tracing::debug!(
                 error = ?err,
-                "Failed to send event: receiver has been dropped. This is expected during shutdown."
+                "Failed to send hint: receiver has been dropped. This is expected during shutdown."
             );
         }
-
         #[cfg(not(feature = "tracing"))]
-        let _ = self.sender.send(event);
+        let _ = self.sender.send(());
     }
 }
 
@@ -41,7 +38,5 @@ impl Observer for StdMpscObserver {
 pub struct NopObserver;
 
 impl Observer for NopObserver {
-    fn observe(&self, event: Event) {
-        let _ = event;
-    }
+    fn notify(&self) {}
 }

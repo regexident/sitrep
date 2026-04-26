@@ -2,16 +2,17 @@
 
 //! Frontend-agnostic progress reporting.
 
-mod event;
 mod observer;
 mod progress;
 mod report;
 mod task;
 
+#[cfg(test)]
+mod test_support;
+
 pub use self::{
-    event::{Event, UpdateEvent},
-    observer::{NopObserver, StdMpscObserver},
-    progress::{Observer, Progress, ProgressId, Reporter},
+    observer::{NopObserver, Observer, StdMpscObserver},
+    progress::{Progress, ProgressId, Reporter},
     report::Report,
     task::{State, Task},
 };

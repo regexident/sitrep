@@ -12,10 +12,9 @@ use std::{
 use parking_lot::RwLock;
 
 use crate::{
-    event::Event,
+    observer::Observer,
     report::Report,
     task::{State, Task},
-    UpdateEvent,
 };
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -33,12 +32,6 @@ impl ProgressId {
     pub fn as_raw(&self) -> usize {
         self.0
     }
-}
-
-/// Types for observing events of a progress.
-pub trait Observer: Send + Sync {
-    /// Observes an event emitted by a progress.
-    fn observe(&self, event: Event);
 }
 
 /// Types for generating progress reports.
@@ -76,7 +69,7 @@ pub struct Progress {
 
 impl Progress {
     /// Creates a progress object for the given `task`,
-    /// emitting relevant events to `observer`.
+    /// emitting relevant hints to `observer`.
     ///
     /// Returned are the progress itself, as well as a `Reporter`
     /// which is used on the receiving end of the channel for obtaining reports.
@@ -88,14 +81,14 @@ impl Progress {
     }
 
     /// Creates a progress object for the given `task` as a sub-progress of `parent`,
-    /// emitting relevant events to `observer`.
+    /// emitting relevant hints to the parent's observer.
     ///
     /// Returned are the progress itself, as well as a `Reporter`
     /// which is used on the receiving end of the channel for obtaining reports.
     pub fn new_with_parent(task: Task, parent: &Arc<Self>) -> Arc<Self> {
         let observer = parent.state.read().observer.clone();
 
-        let child = Self::new_impl(task, observer);
+        let child = Self::new_impl(task, Arc::clone(&observer));
 
         parent
             .relationships
@@ -103,9 +96,7 @@ impl Progress {
             .children
             .insert(child.id(), Arc::clone(&child));
 
-        let parent_state = parent.state.read();
-
-        parent.emit_update_event(&*parent_state.observer, parent.id);
+        observer.notify();
 
         child
     }
@@ -135,8 +126,8 @@ impl Progress {
     /// # Performance
     ///
     /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one event per setter call,
-    /// while `progress.update(|task| … )` only emits a single event at the very end.
+    /// individual calls to setters as those would emit one hint per setter call,
+    /// while `progress.update(|task| … )` only emits a single hint at the very end.
     pub fn set_label(self: &Arc<Self>, label: impl Into<Option<Cow<'static, str>>>) {
         self.update(|task| task.label = label.into());
     }
@@ -146,8 +137,8 @@ impl Progress {
     /// # Performance
     ///
     /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one event per setter call,
-    /// while `progress.update(|task| … )` only emits a single event at the very end.
+    /// individual calls to setters as those would emit one hint per setter call,
+    /// while `progress.update(|task| … )` only emits a single hint at the very end.
     pub fn increment_completed(self: &Arc<Self>) {
         self.update(|task| task.completed += 1);
     }
@@ -157,8 +148,8 @@ impl Progress {
     /// # Performance
     ///
     /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one event per setter call,
-    /// while `progress.update(|task| … )` only emits a single event at the very end.
+    /// individual calls to setters as those would emit one hint per setter call,
+    /// while `progress.update(|task| … )` only emits a single hint at the very end.
     pub fn increment_completed_by(self: &Arc<Self>, increment: usize) {
         self.update(|task| task.completed += increment);
     }
@@ -168,8 +159,8 @@ impl Progress {
     /// # Performance
     ///
     /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one event per setter call,
-    /// while `progress.update(|task| … )` only emits a single event at the very end.
+    /// individual calls to setters as those would emit one hint per setter call,
+    /// while `progress.update(|task| … )` only emits a single hint at the very end.
     pub fn set_completed(self: &Arc<Self>, completed: usize) {
         self.update(|task| task.completed = completed);
     }
@@ -181,8 +172,8 @@ impl Progress {
     /// # Performance
     ///
     /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one event per setter call,
-    /// while `progress.update(|task| … )` only emits a single event at the very end.
+    /// individual calls to setters as those would emit one hint per setter call,
+    /// while `progress.update(|task| … )` only emits a single hint at the very end.
     pub fn set_total(self: &Arc<Self>, total: usize) {
         self.update(|task| task.total = total);
     }
@@ -192,27 +183,28 @@ impl Progress {
     /// # Performance
     ///
     /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one event per setter call,
-    /// while `progress.update(|task| … )` only emits a single event at the very end.
+    /// individual calls to setters as those would emit one hint per setter call,
+    /// while `progress.update(|task| … )` only emits a single hint at the very end.
     pub fn set_state(self: &Arc<Self>, state: State) {
         self.update(|task| task.state = state);
     }
 
-    /// Updates the associated task, emitting a corresponding event afterwards.
+    /// Updates the associated task, notifying its observer afterwards.
     ///
     /// # Performance
     ///
     /// When making multiple changes prefer to use this method over multiple
-    /// individual calls to setters as those would emit one event per setter call,
-    /// while `progress.update(|task| … )` only emits a single event at the very end.
+    /// individual calls to setters as those would emit one hint per setter call,
+    /// while `progress.update(|task| … )` only emits a single hint at the very end.
     pub fn update(self: &Arc<Self>, update_task: impl FnOnce(&mut Task)) {
-        update_task(&mut self.state.write().task);
+        let observer = {
+            let mut state = self.state.write();
+            update_task(&mut state.task);
 
-        self.emit_update_event(&*self.state.read().observer, self.id);
-    }
+            Arc::clone(&state.observer)
+        };
 
-    fn emit_update_event(self: &Arc<Self>, observer: &dyn Observer, id: ProgressId) {
-        observer.observe(Event::Update(UpdateEvent { id }));
+        observer.notify();
     }
 
     fn report(&self) -> Report {
@@ -279,8 +271,8 @@ pub mod test_utils {
     pub struct NopObserver;
 
     impl Observer for NopObserver {
-        fn observe(&self, event: Event) {
-            std::hint::black_box(event);
+        fn notify(&self) {
+            std::hint::black_box(());
         }
     }
 

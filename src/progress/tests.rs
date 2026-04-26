@@ -1,41 +1,11 @@
-use std::sync::Mutex;
-
 use super::*;
+
+use crate::test_support::HintCounter;
 
 struct NopObserver;
 
 impl Observer for NopObserver {
-    fn observe(&self, _event: Event) {}
-}
-
-#[derive(Default)]
-struct SpyObserver {
-    events: Mutex<Vec<Event>>,
-}
-
-impl SpyObserver {
-    fn new() -> (Arc<Self>, Arc<dyn Observer>) {
-        let observer = Arc::new(Self::default());
-        let erased_observer = Arc::<Self>::clone(&observer);
-        (observer, erased_observer)
-    }
-
-    fn events(&self) -> Vec<Event> {
-        self.events.lock().unwrap().clone()
-    }
-
-    fn update_events(&self) -> Vec<UpdateEvent> {
-        self.events()
-            .into_iter()
-            .map(|Event::Update(event)| event)
-            .collect()
-    }
-}
-
-impl Observer for SpyObserver {
-    fn observe(&self, event: Event) {
-        self.events.lock().unwrap().push(event);
-    }
+    fn notify(&self) {}
 }
 
 #[test]
@@ -152,31 +122,31 @@ mod update {
 
     #[test]
     fn stand_alone() {
-        let (observer, erased_observer) = SpyObserver::new();
+        let (observer, erased_observer) = HintCounter::new();
 
         let (progress, _reporter) = Progress::new(Task::default(), erased_observer);
 
         progress.update(|_| {});
 
-        assert_eq!(observer.update_events().len(), 1);
+        assert_eq!(observer.count(), 1);
     }
 
     #[test]
     fn hierarchy() {
-        let (observer, erased_observer) = SpyObserver::new();
+        let (observer, erased_observer) = HintCounter::new();
 
         let (parent, _reporter) = Progress::new(Task::default(), erased_observer);
-        assert_eq!(observer.update_events().len(), 0);
+        assert_eq!(observer.count(), 0);
         let child = Progress::new_with_parent(Task::default(), &parent);
-        assert_eq!(observer.update_events().len(), 1);
+        assert_eq!(observer.count(), 1);
         let grandchild = Progress::new_with_parent(Task::default(), &child);
-        assert_eq!(observer.update_events().len(), 2);
+        assert_eq!(observer.count(), 2);
 
         parent.update(|_| {});
         child.update(|_| {});
         grandchild.update(|_| {});
 
-        assert_eq!(observer.update_events().len(), 5);
+        assert_eq!(observer.count(), 5);
     }
 }
 
@@ -213,7 +183,7 @@ mod report {
 
     #[test]
     fn stand_alone() {
-        let (_observer, erased_observer) = SpyObserver::new();
+        let (_observer, erased_observer) = HintCounter::new();
 
         let (progress, weak_reporter) = Progress::new(Task::default(), erased_observer);
 
@@ -237,7 +207,7 @@ mod report {
 
     #[test]
     fn hierarchy() {
-        let (_observer, erased_observer) = SpyObserver::new();
+        let (_observer, erased_observer) = HintCounter::new();
 
         let (parent, weak_reporter) = Progress::new(Task::default(), erased_observer);
         let child = Progress::new_with_parent(Task::default(), &parent);
@@ -320,7 +290,7 @@ mod concurrent {
 
     #[test]
     fn concurrent_updates() {
-        let (_observer, erased_observer) = SpyObserver::new();
+        let (_observer, erased_observer) = HintCounter::new();
 
         let (progress, _reporter) = Progress::new(Task::default(), erased_observer);
 
