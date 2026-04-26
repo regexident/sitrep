@@ -15,7 +15,7 @@ use crate::{
     event::Event,
     report::Report,
     task::{State, Task},
-    DetachmentEvent, UpdateEvent,
+    UpdateEvent,
 };
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -39,26 +39,6 @@ impl ProgressId {
 pub trait Observer: Send + Sync {
     /// Observes an event emitted by a progress.
     fn observe(&self, event: Event);
-}
-
-/// A wrapper for an observer that was detached from a progress when attaching to a new parent.
-///
-/// This type explicitly represents the previous observer of a child progress that has been
-/// attached to a new parent via [`Progress::attach_child`]. The child progress now uses
-/// its parent's observer, and this wrapper contains the observer it previously used.
-pub struct DetachedObserver(Arc<dyn Observer>);
-
-impl DetachedObserver {
-    /// Consumes the wrapper and returns the inner observer.
-    pub fn into_inner(self) -> Arc<dyn Observer> {
-        self.0
-    }
-}
-
-impl AsRef<Arc<dyn Observer>> for DetachedObserver {
-    fn as_ref(&self) -> &Arc<dyn Observer> {
-        &self.0
-    }
 }
 
 /// Types for generating progress reports.
@@ -147,57 +127,6 @@ impl Progress {
             relationships,
             state,
         })
-    }
-
-    /// Attaches `child` to `self`, returning the `child's` own and now no longer used `Observer`.
-    pub fn attach_child(self: &Arc<Self>, child: &Arc<Self>) -> DetachedObserver {
-        let observer = {
-            let parent_state = self.state.read();
-            let mut child_state = child.state.write();
-
-            // Make sure the child uses the parent's observer from now on:
-            std::mem::replace(&mut child_state.observer, parent_state.observer.clone())
-        };
-
-        self.relationships
-            .write()
-            .children
-            .insert(child.id(), Arc::clone(child));
-
-        self.emit_update_event(&*self.state.read().observer, self.id);
-
-        DetachedObserver(observer)
-    }
-
-    /// Detaches `child` from `self`, giving it a new `observer`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if `child` is not actually a child of `self`.
-    pub fn detach_child(self: &Arc<Self>, child: &Arc<Self>, observer: Arc<dyn Observer>) {
-        assert!(
-            self.relationships.read().children.contains_key(&child.id),
-            "not a child"
-        );
-
-        child.detach_from_parent(observer);
-    }
-
-    /// Detaches `self` from its parent, giving it a new `observer`.
-    pub fn detach_from_parent(self: &Arc<Self>, observer: Arc<dyn Observer>) {
-        let Some(parent) = self.relationships.read().parent.upgrade() else {
-            return;
-        };
-
-        self.state.write().observer = observer;
-        self.relationships.write().parent = Weak::new();
-
-        parent.relationships.write().children.remove(&self.id);
-
-        let state = parent.state.read();
-
-        parent.emit_removed_event(&*state.observer, self.id);
-        parent.emit_update_event(&*state.observer, parent.id);
     }
 
     /// Returns the progress' parent, or `None` if `self` has no parent.
@@ -334,10 +263,6 @@ impl Progress {
 
     fn emit_update_event(self: &Arc<Self>, observer: &dyn Observer, id: ProgressId) {
         observer.observe(Event::Update(UpdateEvent { id }));
-    }
-
-    fn emit_removed_event(self: &Arc<Self>, observer: &dyn Observer, id: ProgressId) {
-        observer.observe(Event::Detachment(DetachmentEvent { id }));
     }
 
     fn report(&self) -> Report {
