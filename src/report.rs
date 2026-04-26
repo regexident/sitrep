@@ -2,7 +2,11 @@
 
 use std::{borrow::Cow, fmt, sync::Arc};
 
-use crate::{progress::Node, task::State, ProgressId};
+use crate::{
+    progress::Node,
+    task::{State, TaskKind},
+    ProgressId,
+};
 
 /// A progress' report.
 #[derive(Clone, PartialEq, Debug)]
@@ -11,19 +15,18 @@ pub struct Report {
     pub progress_id: ProgressId,
     /// The associated progress' label.
     pub label: Option<Cow<'static, str>>,
+    /// The associated progress' state.
+    pub state: State,
+    /// The associated progress' kind.
+    pub kind: TaskKind,
     /// The number of accumulative completed units of work
     /// (i.e. including sub-reports' completed units).
     pub completed: usize,
     /// The number of accumulative total units of work
     /// (i.e. including sub-reports' total units).
     pub total: usize,
-    /// A fractional representation of accumulative progress
-    /// (i.e. including sub-reports) within range of `0.0..=1.0`.
-    pub fraction: f64,
-    /// A boolean value that indicates whether the tracked progress is indeterminate.
-    pub is_indeterminate: bool,
-    /// The associated progress' state.
-    pub state: State,
+    /// The accumulative fraction of completed work, if the total is known.
+    pub fraction: Option<f64>,
     /// The reports of the associated progress' children.
     pub subreports: Vec<Report>,
 }
@@ -32,51 +35,78 @@ impl Report {
     pub(crate) fn new(
         progress_id: ProgressId,
         label: Option<Cow<'static, str>>,
-        completed: usize,
-        total: usize,
         state: State,
-        subreports: Vec<Report>,
+        kind: TaskKind,
+        subreports: Vec<(Report, f64)>,
     ) -> Self {
-        let completed = Self::completed(completed, total);
-        let total = Self::total(completed, total);
-        let fraction = Self::fraction(completed, total);
-        let is_indeterminate = Self::is_indeterminate(completed, total);
+        let (completed, total, fraction) = match kind {
+            TaskKind::Work(completion) => {
+                let (completed, total) = completion.counts();
+
+                (completed, total, completion.fraction())
+            }
+            TaskKind::Group => {
+                let mut completed: usize = 0;
+                let mut total: usize = 0;
+
+                for (report, _) in &subreports {
+                    completed = completed.saturating_add(report.completed);
+                    total = total.saturating_add(report.total);
+                }
+
+                let fraction = weighted_mean(
+                    subreports
+                        .iter()
+                        .map(|(report, weight)| (report.fraction, *weight)),
+                );
+
+                (completed, total, fraction)
+            }
+        };
 
         Self {
             progress_id,
             label,
+            state,
+            kind,
             completed,
             total,
             fraction,
-            is_indeterminate,
-            state,
-            subreports,
+            subreports: subreports.into_iter().map(|(report, _)| report).collect(),
         }
     }
+}
 
-    fn completed(completed: usize, total: usize) -> usize {
-        completed.min(total)
+/// Computes the weighted mean of the present fractions.
+///
+/// Weights are divided by the maximum participating weight before summing, so
+/// that summing weights near `f64::MAX` stays finite. A missing fraction does
+/// not participate. Returns `None` when no fraction participates.
+fn weighted_mean(entries: impl Iterator<Item = (Option<f64>, f64)>) -> Option<f64> {
+    let participating: Vec<(f64, f64)> = entries
+        .filter_map(|(fraction, weight)| fraction.map(|fraction| (fraction, weight)))
+        .collect();
+
+    if participating.is_empty() {
+        return None;
     }
 
-    fn total(completed: usize, total: usize) -> usize {
-        completed.max(total)
+    let max_weight = participating
+        .iter()
+        .map(|(_, weight)| *weight)
+        .fold(0.0, f64::max);
+
+    let mut weighted_sum = 0.0;
+    let mut total_weight = 0.0;
+
+    for (fraction, weight) in participating {
+        let normalized_weight = weight / max_weight;
+
+        weighted_sum += fraction * normalized_weight;
+        total_weight += normalized_weight;
     }
 
-    fn fraction(completed: usize, total: usize) -> f64 {
-        match (completed, total) {
-            (0, 0) => 0.0,
-            (_, 0) => 1.0,
-            (completed, total) => 1.0 * (completed as f64) / (total as f64),
-        }
-    }
-
-    fn is_indeterminate(completed: usize, total: usize) -> bool {
-        (completed == 0) && (total == 0)
-    }
-
-    pub(crate) fn discrete(&self) -> (usize, usize) {
-        (self.completed, self.total)
-    }
+    Some((weighted_sum / total_weight).clamp(0.0, 1.0))
 }
 
 /// Generates reports for a progress tree.
@@ -101,9 +131,12 @@ impl Reporter {
     /// ```
     /// use std::sync::Arc;
     ///
-    /// use sitrep::{NopObserver, Progress, Task};
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(Task::default(), Arc::new(NopObserver));
+    /// let (progress, reporter) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
     ///
     /// progress.set_label(Some("loading".into()));
     ///
@@ -123,3 +156,4 @@ impl fmt::Debug for Reporter {
             .finish()
     }
 }
+

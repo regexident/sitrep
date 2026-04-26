@@ -80,35 +80,26 @@ impl Node {
     }
 
     pub(crate) fn report(&self) -> Report {
-        let subreports: Vec<_> = self
+        let children: Vec<_> = self
             .relationships
             .read()
             .children
             .values()
-            .map(|node| node.report())
+            .map(|(node, weight)| (Arc::clone(node), *weight))
             .collect();
 
-        let progress_id = self.id;
+        let subreports = children
+            .into_iter()
+            .map(|(node, weight)| (node.report(), weight))
+            .collect();
 
-        let (own_completed, own_total, label, state) = {
-            let task = &self.state.read().task;
-            let (completed, total) = task.effective_discrete();
-            let label = task.label.clone();
-            let state = task.state;
-            (completed, total, label, state)
+        let (label, state, kind) = {
+            let state = self.state.read();
+
+            (state.task.label.clone(), state.task.state, state.task.kind)
         };
 
-        // Use saturating arithmetic to prevent overflow when aggregating child progress.
-        // Individual task values are bounded by `usize::MAX`, but the sum of all children
-        // could theoretically overflow. Saturating at `usize::MAX` is semantically correct.
-        let (completed, total): (usize, usize) = subreports
-            .iter()
-            .map(|report| report.discrete())
-            .fold((own_completed, own_total), |sum, item| {
-                (sum.0.saturating_add(item.0), sum.1.saturating_add(item.1))
-            });
-
-        Report::new(progress_id, label, completed, total, state, subreports)
+        Report::new(self.id, label, state, kind, subreports)
     }
 }
 
