@@ -240,7 +240,6 @@ mod debug {
             is_indeterminate: true,
             state: State::Running,
             subreports: vec![],
-            last_change: Generation(0),
         };
 
         let actual = format!("{progress:?}");
@@ -363,35 +362,6 @@ fn get() {
 
 mod overflow {
     use super::*;
-
-    #[test]
-    fn generation_overflow_event_emitted() {
-        let (observer, erased_observer) = SpyObserver::new();
-
-        let (progress, _reporter) = Progress::new(Task::default(), erased_observer);
-
-        // Set generation to near max to trigger overflow on next update
-        progress
-            .atomic_state
-            .last_change
-            .swap(Generation::MAX, std::sync::atomic::Ordering::Relaxed);
-
-        // Trigger an update that will cause generation overflow
-        progress.update(|task| {
-            task.completed = 1;
-        });
-
-        // Check that GenerationOverflow event was emitted
-        let events = observer.events();
-        let has_overflow_event = events
-            .iter()
-            .any(|event| matches!(event, Event::GenerationOverflow));
-
-        assert!(
-            has_overflow_event,
-            "GenerationOverflow event should be emitted when generation wraps around"
-        );
-    }
 
     #[test]
     fn progress_id_wrapping() {

@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::{generation::Generation, task::State, ProgressId};
+use crate::{task::State, ProgressId};
 
 /// A progress' report.
 #[derive(Clone, PartialEq, Debug)]
@@ -26,10 +26,6 @@ pub struct Report {
     pub state: State,
     /// The reports of the associated progress' children.
     pub subreports: Vec<Report>,
-
-    /// The generation at which the associated task,
-    /// or any of its sub-tasks, were most recently changed.
-    pub(crate) last_change: Generation,
 }
 
 impl Report {
@@ -40,7 +36,6 @@ impl Report {
         total: usize,
         state: State,
         subreports: Vec<Report>,
-        last_change: Generation,
     ) -> Self {
         let completed = Self::completed(completed, total);
         let total = Self::total(completed, total);
@@ -56,13 +51,7 @@ impl Report {
             is_indeterminate,
             state,
             subreports,
-            last_change,
         }
-    }
-
-    /// Returns the last change's generation.
-    pub fn last_change(&self) -> Generation {
-        self.last_change
     }
 
     fn completed(completed: usize, total: usize) -> usize {

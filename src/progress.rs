@@ -13,10 +13,9 @@ use parking_lot::RwLock;
 
 use crate::{
     event::Event,
-    generation::AtomicGeneration,
     report::Report,
     task::{State, Task},
-    DetachmentEvent, Generation, UpdateEvent,
+    DetachmentEvent, UpdateEvent,
 };
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -130,12 +129,6 @@ struct ProgressState {
     observer: Arc<dyn Observer>,
 }
 
-/// The progress' atomic state.
-struct ProgressAtomicState {
-    /// The task's current generation.
-    last_change: AtomicGeneration,
-}
-
 /// The progress' relationships.
 struct ProgressRelationships {
     /// The progress' parent progress, if there is one.
@@ -152,8 +145,6 @@ pub struct Progress {
     relationships: RwLock<ProgressRelationships>,
     /// The progress' state.
     state: RwLock<ProgressState>,
-    /// The progress' atomic state.
-    atomic_state: ProgressAtomicState,
 }
 
 impl Progress {
@@ -205,25 +196,15 @@ impl Progress {
 
         let state = RwLock::new(ProgressState { task, observer });
 
-        let last_change = AtomicGeneration::from(Generation::MIN);
-
-        let atomic_state = ProgressAtomicState { last_change };
-
         Arc::new(Self {
             id,
             relationships,
             state,
-            atomic_state,
         })
     }
 
     /// Attaches `child` to `self`, returning the `child's` own and now no longer used `Observer`.
     pub fn attach_child(self: &Arc<Self>, child: &Arc<Self>) -> DetachedObserver {
-        let child_last_change = child.atomic_state.last_change.load(Ordering::Relaxed);
-        self.atomic_state
-            .last_change
-            .fetch_max(child_last_change, Ordering::Relaxed);
-
         let observer = {
             let parent_state = self.state.read();
             let mut child_state = child.state.write();
@@ -236,8 +217,6 @@ impl Progress {
             .write()
             .children
             .insert(child.id(), Arc::clone(child));
-
-        self.bump_last_change();
 
         self.emit_update_event(&*self.state.read().observer, self.id);
 
@@ -268,8 +247,6 @@ impl Progress {
         self.relationships.write().parent = Weak::new();
 
         parent.relationships.write().children.remove(&self.id);
-
-        parent.bump_last_change();
 
         let state = parent.state.read();
 
@@ -428,46 +405,7 @@ impl Progress {
     pub fn update(self: &Arc<Self>, update_task: impl FnOnce(&mut Task)) {
         update_task(&mut self.state.write().task);
 
-        self.bump_last_change();
-
         self.emit_update_event(&*self.state.read().observer, self.id);
-    }
-
-    fn bump_last_change(self: &Arc<Self>) -> (Generation, bool) {
-        if let Some(parent) = self.relationships.read().parent.upgrade() {
-            let (last_change, overflow) = parent.bump_last_change();
-
-            let prev_last_change = self
-                .atomic_state
-                .last_change
-                .swap(last_change, Ordering::Relaxed);
-
-            debug_assert_eq!(prev_last_change >= last_change, overflow);
-
-            (last_change, overflow)
-        } else {
-            const INCREMENT: usize = 1;
-
-            let prev_last_change = self
-                .atomic_state
-                .last_change
-                .fetch_add(INCREMENT, Ordering::Relaxed);
-
-            // Since `fetch_add()` returns the previous value we need to perform an
-            // equivalent wrapping add to obtain the new (i.e. stored) `last_change`:
-            let (last_change, overflow) = prev_last_change.add(INCREMENT);
-
-            debug_assert_eq!(prev_last_change >= last_change, overflow);
-
-            if overflow {
-                self.state
-                    .read()
-                    .observer
-                    .observe(Event::GenerationOverflow);
-            }
-
-            (last_change, overflow)
-        }
     }
 
     fn emit_update_event(self: &Arc<Self>, observer: &dyn Observer, id: ProgressId) {
@@ -479,8 +417,6 @@ impl Progress {
     }
 
     fn report(&self) -> Report {
-        let last_change = self.atomic_state.last_change.load(Ordering::Relaxed);
-
         let subreports: Vec<_> = self
             .relationships
             .read()
@@ -509,15 +445,7 @@ impl Progress {
                 (sum.0.saturating_add(item.0), sum.1.saturating_add(item.1))
             });
 
-        Report::new(
-            progress_id,
-            label,
-            completed,
-            total,
-            state,
-            subreports,
-            last_change,
-        )
+        Report::new(progress_id, label, completed, total, state, subreports)
     }
 }
 
