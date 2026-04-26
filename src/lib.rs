@@ -9,9 +9,9 @@ mod report;
 mod task;
 
 pub use self::{
-    event::{DetachmentEvent, Event, UpdateEvent},
+    event::{Event, UpdateEvent},
     observer::{NopObserver, StdMpscObserver},
-    progress::{DetachedObserver, Observer, Progress, ProgressId, Reporter},
+    progress::{Observer, Progress, ProgressId, Reporter},
     report::Report,
     task::{State, Task},
 };

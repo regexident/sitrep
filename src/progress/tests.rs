@@ -27,20 +27,7 @@ impl SpyObserver {
     fn update_events(&self) -> Vec<UpdateEvent> {
         self.events()
             .into_iter()
-            .filter_map(|event| match event {
-                Event::Update(event) => Some(event.clone()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn detachment_events(&self) -> Vec<DetachmentEvent> {
-        self.events()
-            .into_iter()
-            .filter_map(|event| match event {
-                Event::Detachment(event) => Some(event.clone()),
-                _ => None,
-            })
+            .map(|Event::Update(event)| event)
             .collect()
     }
 }
@@ -157,34 +144,6 @@ mod no_reference_cycles {
         for weak_grandchild in weak_grandchildren {
             assert_eq!(Weak::strong_count(&weak_grandchild), 0);
         }
-    }
-}
-
-mod removal {
-    use super::*;
-
-    #[test]
-    fn detach_from_parent() {
-        let (observer, erased_observer) = SpyObserver::new();
-
-        let (parent, _reporter) = Progress::new(Task::default(), erased_observer);
-        let child = Progress::new_with_parent(Task::default(), &parent);
-
-        child.detach_from_parent(Arc::new(NopObserver));
-
-        assert_eq!(observer.detachment_events().len(), 1);
-    }
-
-    #[test]
-    fn detach_child() {
-        let (observer, erased_observer) = SpyObserver::new();
-
-        let (parent, _reporter) = Progress::new(Task::default(), erased_observer);
-        let child = Progress::new_with_parent(Task::default(), &parent);
-
-        parent.detach_child(&child, Arc::new(NopObserver));
-
-        assert_eq!(observer.detachment_events().len(), 1);
     }
 }
 
@@ -388,58 +347,5 @@ mod concurrent {
         // Verify that the progress is still in a valid state
         let report = progress.report();
         assert_eq!(report.progress_id, progress.id());
-    }
-
-    #[test]
-    fn concurrent_attach_detach() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        let (parent, _reporter) = Progress::new(Task::default(), erased_observer);
-
-        // Spawn threads that attach and detach children concurrently
-        let handles: Vec<_> = (0..5)
-            .map(|_| {
-                let parent = Arc::clone(&parent);
-                std::thread::spawn(move || {
-                    // Create children and attach them
-                    let children: Vec<_> = (0..10)
-                        .map(|_| Progress::new_with_parent(Task::default(), &parent))
-                        .collect();
-
-                    // Detach some children
-                    for child in children.iter().take(5) {
-                        child.detach_from_parent(Arc::new(NopObserver));
-                    }
-                })
-            })
-            .collect();
-
-        // Wait for all threads to complete
-        for handle in handles {
-            handle.join().unwrap();
-        }
-
-        // Verify parent is still in a valid state
-        let report = parent.report();
-        assert_eq!(report.progress_id, parent.id());
-    }
-}
-
-mod error_conditions {
-    use super::*;
-
-    #[test]
-    #[should_panic(expected = "not a child")]
-    fn detach_child_panics_when_not_a_child() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        let (parent, _reporter) = Progress::new(Task::default(), Arc::clone(&erased_observer));
-        let not_a_child = Progress::new_with_parent(Task::default(), &parent);
-
-        // Detach the child properly first
-        not_a_child.detach_from_parent(Arc::new(NopObserver));
-
-        // Now trying to detach again should panic because it's no longer a child
-        parent.detach_child(&not_a_child, Arc::new(NopObserver));
     }
 }
