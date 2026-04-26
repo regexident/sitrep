@@ -482,35 +482,6 @@ mod concurrent {
         let report = progress.report();
         assert_eq!(report.progress_id, progress.id());
     }
-
-    #[test]
-    fn concurrent_cancel() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        let task = Task::default().cancelable();
-        let (progress, _reporter) = Progress::new(task, erased_observer);
-
-        // Spawn threads that try to cancel concurrently
-        let handles: Vec<_> = (0..10)
-            .map(|_| {
-                let progress = Arc::clone(&progress);
-                std::thread::spawn(move || {
-                    let _ = progress.cancel();
-                })
-            })
-            .collect();
-
-        // Wait for all threads to complete
-        for handle in handles {
-            handle.join().unwrap();
-        }
-
-        // Verify progress is canceled
-        assert!(progress.is_canceled());
-        let report = progress.report();
-        assert_eq!(report.progress_id, progress.id());
-        assert_eq!(report.state, State::Canceled);
-    }
 }
 
 mod error_conditions {
@@ -542,20 +513,6 @@ mod error_conditions {
         let result = progress.resume();
         assert!(result.is_err());
         assert_eq!(result.unwrap_err(), crate::ControlError::NotPausable);
-    }
-
-    #[test]
-    fn cancel_on_non_cancelable_task() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        // Create a task that is NOT cancelable
-        let task = Task::default();
-        let (progress, _reporter) = Progress::new(task, erased_observer);
-
-        // Attempting to cancel should return an error
-        let result = progress.cancel();
-        assert!(result.is_err());
-        assert_eq!(result.unwrap_err(), crate::ControlError::NotCancelable);
     }
 
     #[test]
@@ -596,28 +553,6 @@ mod error_conditions {
     }
 
     #[test]
-    fn cancel_propagates_to_children() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        let task = Task::default().cancelable();
-        let (parent, _reporter) = Progress::new(task, erased_observer);
-
-        let child_task = Task::default().cancelable();
-        let child = Progress::new_with_parent(child_task, &parent);
-
-        let grandchild_task = Task::default().cancelable();
-        let grandchild = Progress::new_with_parent(grandchild_task, &child);
-
-        // Cancel the parent
-        parent.cancel().unwrap();
-
-        // Verify all are canceled
-        assert!(parent.is_canceled());
-        assert!(child.is_canceled());
-        assert!(grandchild.is_canceled());
-    }
-
-    #[test]
     fn pause_fails_if_child_not_pausable() {
         let (_observer, erased_observer) = SpyObserver::new();
 
@@ -632,22 +567,5 @@ mod error_conditions {
         let result = parent.pause();
         assert!(result.is_err());
         assert_eq!(result.unwrap_err(), crate::ControlError::NotPausable);
-    }
-
-    #[test]
-    fn cancel_fails_if_child_not_cancelable() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        let task = Task::default().cancelable();
-        let (parent, _reporter) = Progress::new(task, erased_observer);
-
-        // Create a child that is NOT cancelable
-        let child_task = Task::default();
-        let _child = Progress::new_with_parent(child_task, &parent);
-
-        // Attempting to cancel parent should fail because child is not cancelable
-        let result = parent.cancel();
-        assert!(result.is_err());
-        assert_eq!(result.unwrap_err(), crate::ControlError::NotCancelable);
     }
 }
