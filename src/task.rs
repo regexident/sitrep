@@ -17,8 +17,6 @@ pub enum State {
     Canceled,
 }
 
-/// The task associated with a given progress object.
-
 /// A work task's completion.
 ///
 /// A work task either has no completion data at all, has started without
@@ -126,54 +124,228 @@ impl Completion {
         self.with_completed(completed)
     }
 }
-#[derive(Clone, PartialEq, Default, Debug)]
+
+/// A task's kind.
+///
+/// A work task owns its completion; a group task aggregates its children.
+///
+/// # Examples
+///
+/// ```
+/// use sitrep::{Completion, Task, TaskKind};
+///
+/// assert_eq!(
+///     Task::work(Completion::Indeterminate).kind,
+///     TaskKind::Work(Completion::Indeterminate)
+/// );
+/// assert_eq!(Task::group().kind, TaskKind::Group);
+/// ```
+#[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
+pub enum TaskKind {
+    /// A task that tracks its own completion.
+    Work(Completion),
+    /// A task that aggregates its children.
+    Group,
+}
+
+/// The task associated with a given progress object.
+///
+/// # Examples
+///
+/// ```
+/// use sitrep::{Completion, State, Task};
+///
+/// let task = Task::work(Completion::Determinate { completed: 1, total: 2 })
+///     .label("loading")
+///     .state(State::Paused);
+///
+/// assert_eq!(task.label.as_deref(), Some("loading"));
+/// assert_eq!(task.state, State::Paused);
+/// ```
+#[derive(Clone, PartialEq, Debug)]
 pub struct Task {
     /// The task's label.
     pub label: Option<Cow<'static, str>>,
-    /// The task's completed unit count.
-    pub completed: usize,
-    /// The task's total unit count.
-    pub total: usize,
     /// The task's state.
     pub state: State,
+    /// The task's kind.
+    pub kind: TaskKind,
 }
 
 impl Task {
-    /// Builder-style method for setting the task's initial label.
+    /// Creates a work task with `completion`.
     ///
-    /// The default label is `None`.
+    /// The task starts with no label and in the running state.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sitrep::{Completion, Task, TaskKind};
+    ///
+    /// let task = Task::work(Completion::Discovering { completed: 1 });
+    ///
+    /// assert_eq!(
+    ///     task.kind,
+    ///     TaskKind::Work(Completion::Discovering { completed: 1 })
+    /// );
+    /// assert_eq!(task.label, None);
+    /// ```
+    pub fn work(completion: Completion) -> Self {
+        Self {
+            label: None,
+            state: State::default(),
+            kind: TaskKind::Work(completion),
+        }
+    }
+
+    /// Creates a group task.
+    ///
+    /// The task starts with no label and in the running state.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sitrep::{Task, TaskKind};
+    ///
+    /// let task = Task::group();
+    ///
+    /// assert_eq!(task.kind, TaskKind::Group);
+    /// assert_eq!(task.label, None);
+    /// ```
+    pub fn group() -> Self {
+        Self {
+            label: None,
+            state: State::default(),
+            kind: TaskKind::Group,
+        }
+    }
+
+    /// Builder-style method for setting the task's label.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sitrep::{Completion, Task};
+    ///
+    /// let task = Task::work(Completion::Indeterminate).label("loading");
+    ///
+    /// assert_eq!(task.label.as_deref(), Some("loading"));
+    /// ```
     pub fn label(mut self, label: impl Into<Cow<'static, str>>) -> Self {
         self.label = Some(label.into());
         self
     }
 
-    /// Builder-style method for setting the task's initial completed unit count.
+    /// Builder-style method for setting the task's state.
     ///
-    /// The default completed unit count is `0`.
-    pub fn completed(mut self, completed: usize) -> Self {
-        self.completed = completed;
+    /// # Examples
+    ///
+    /// ```
+    /// use sitrep::{Completion, State, Task};
+    ///
+    /// let task = Task::work(Completion::Indeterminate).state(State::Paused);
+    ///
+    /// assert_eq!(task.state, State::Paused);
+    /// ```
+    pub fn state(mut self, state: State) -> Self {
+        self.state = state;
+        self
+    }
+}
+
+/// A batch of changes to a task.
+///
+/// Every field is optional: a `Some` value replaces the current value, while
+/// `None` leaves the task unchanged. The label uses a nested option so that
+/// `Some(None)` clears it.
+///
+/// # Examples
+///
+/// ```
+/// use sitrep::{Completion, State, TaskUpdate};
+///
+/// let update = TaskUpdate::new()
+///     .label(Some("loading".into()))
+///     .completion(Completion::Determinate { completed: 1, total: 4 })
+///     .state(State::Paused);
+///
+/// assert_eq!(update.label, Some(Some("loading".into())));
+/// ```
+#[derive(Clone, PartialEq, Default, Debug)]
+pub struct TaskUpdate {
+    /// The label to set, if any. `Some(None)` clears the label.
+    pub label: Option<Option<Cow<'static, str>>>,
+    /// The completion to set, if any.
+    pub completion: Option<Completion>,
+    /// The state to set, if any.
+    pub state: Option<State>,
+}
+
+impl TaskUpdate {
+    /// Creates an update that changes nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sitrep::TaskUpdate;
+    ///
+    /// let update = TaskUpdate::new();
+    ///
+    /// assert_eq!(update.label, None);
+    /// assert_eq!(update.completion, None);
+    /// assert_eq!(update.state, None);
+    /// ```
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the label to apply.
+    ///
+    /// Passing `None` clears the label.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sitrep::TaskUpdate;
+    ///
+    /// let update = TaskUpdate::new().label(Some("loading".into()));
+    ///
+    /// assert_eq!(update.label, Some(Some("loading".into())));
+    /// ```
+    pub fn label(mut self, label: impl Into<Option<Cow<'static, str>>>) -> Self {
+        self.label = Some(label.into());
         self
     }
 
-    /// Builder-style method for setting the task's initial total unit count.
+    /// Sets the completion to apply.
     ///
-    /// The default total unit count is `0`.
+    /// # Examples
     ///
-    /// A `self.total` of `0` results in an indeterminate task progress.
-    pub fn total(mut self, total: usize) -> Self {
-        self.total = total;
+    /// ```
+    /// use sitrep::{Completion, TaskUpdate};
+    ///
+    /// let update = TaskUpdate::new().completion(Completion::Discovering { completed: 1 });
+    ///
+    /// assert_eq!(update.completion, Some(Completion::Discovering { completed: 1 }));
+    /// ```
+    pub fn completion(mut self, completion: Completion) -> Self {
+        self.completion = Some(completion);
         self
     }
 
-    // Returns the effective (completed, total) tuple.
-    // Completed is clamped to not exceed total, and total is ensured to be at least completed.
-    //
-    // Regular arithmetic is safe here since we're only comparing two `usize` values,
-    // not aggregating multiple values that could overflow.
-    pub(crate) fn effective_discrete(&self) -> (usize, usize) {
-        (
-            self.completed.min(self.total),
-            self.completed.max(self.total),
-        )
+    /// Sets the state to apply.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use sitrep::{State, TaskUpdate};
+    ///
+    /// let update = TaskUpdate::new().state(State::Paused);
+    ///
+    /// assert_eq!(update.state, Some(State::Paused));
+    /// ```
+    pub fn state(mut self, state: State) -> Self {
+        self.state = Some(state);
+        self
     }
 }
