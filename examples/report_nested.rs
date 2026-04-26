@@ -1,14 +1,10 @@
-use std::{
-    sync::{mpsc, Arc},
-    thread,
-    time::Duration,
-};
+use std::{sync::Arc, thread, time::Duration};
 
 use sitrep::{Progress, Reporter, StdMpscObserver, Task};
 
 fn main() {
-    let (sender, receiver) = mpsc::channel();
-    let observer = Arc::new(StdMpscObserver::from(sender));
+    let (observer, receiver) = StdMpscObserver::channel();
+    let observer = Arc::new(observer);
 
     let (parent, reporter) = Progress::new(Task::default(), observer);
 
@@ -34,7 +30,7 @@ fn main() {
 
     // The receiving end of the progress report:
     let reporter_handle = thread::spawn(move || {
-        while let Ok(_event) = receiver.recv() {
+        while receiver.recv().is_ok() {
             // The reporter is only available as long as
             // the corresponding progress is alive, too:
             let Some(reporter) = reporter.upgrade() else {
