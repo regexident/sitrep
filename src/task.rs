@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 
+use crate::error::UpdateError;
+
 /// A task's state.
 #[derive(Copy, Clone, Eq, PartialEq, Hash, Default, Debug)]
 #[repr(u8)]
@@ -250,6 +252,37 @@ impl Task {
     pub fn state(mut self, state: State) -> Self {
         self.state = state;
         self
+    }
+
+    /// Applies `update`, rejecting a completion edit on a group task.
+    ///
+    /// Every change is applied only when the whole update is valid. Returns
+    /// whether any value changed.
+    pub(crate) fn apply(&mut self, update: TaskUpdate) -> Result<bool, UpdateError> {
+        if update.completion.is_some() && self.kind == TaskKind::Group {
+            return Err(UpdateError::NotWork);
+        }
+
+        let mut changed = false;
+
+        if let Some(label) = update.label {
+            changed |= self.label != label;
+            self.label = label;
+        }
+
+        if let Some(completion) = update.completion {
+            let kind = TaskKind::Work(completion);
+
+            changed |= self.kind != kind;
+            self.kind = kind;
+        }
+
+        if let Some(state) = update.state {
+            changed |= self.state != state;
+            self.state = state;
+        }
+
+        Ok(changed)
     }
 }
 

@@ -12,10 +12,11 @@ use std::{
 use parking_lot::RwLock;
 
 use crate::{
+    error::UpdateError,
     observer::Observer,
     report::{Report, Reporter},
     session::Session,
-    task::{State, Task},
+    task::{Completion, State, Task, TaskKind, TaskUpdate},
 };
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -192,88 +193,302 @@ impl Progress {
         self.node.id
     }
 
-    /// Sets the task's label to `label`.
+    /// Applies `update` to the task and notifies the observer when a value changes.
     ///
-    /// # Performance
+    /// The whole batch applies under one node lock, and a rejected batch
+    /// changes nothing.
     ///
-    /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one hint per setter call,
-    /// while `progress.update(|task| … )` only emits a single hint at the very end.
+    /// # Errors
+    ///
+    /// Returns [`UpdateError::NotWork`] when `update` sets a completion on a
+    /// group task.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{
+    ///     Completion, NopObserver, Progress, State, Task, TaskUpdate,
+    /// };
+    ///
+    /// let (progress, reporter) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
+    ///
+    /// progress
+    ///     .update(
+    ///         TaskUpdate::new()
+    ///             .label(Some("loading".into()))
+    ///             .completion(Completion::Determinate {
+    ///                 completed: 1,
+    ///                 total: 4,
+    ///             })
+    ///             .state(State::Paused),
+    ///     )
+    ///     .unwrap();
+    ///
+    /// let report = reporter.report();
+    ///
+    /// assert_eq!(report.label.as_deref(), Some("loading"));
+    /// assert_eq!(report.fraction, Some(0.25));
+    /// assert_eq!(report.state, State::Paused);
+    /// ```
+    pub fn update(&self, update: TaskUpdate) -> Result<(), UpdateError> {
+        let changed = {
+            let mut state = self.node.state.write();
+
+            state.task.apply(update)?
+        };
+
+        if changed {
+            self.session.notify();
+        }
+
+        Ok(())
+    }
+
+    /// Sets the task's label, notifying the observer when it changes.
+    ///
+    /// Passing `None` clears the label.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (progress, reporter) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
+    ///
+    /// progress.set_label(Some("loading".into()));
+    ///
+    /// assert_eq!(reporter.report().label.as_deref(), Some("loading"));
+    /// ```
     pub fn set_label(&self, label: impl Into<Option<Cow<'static, str>>>) {
-        self.update(|task| task.label = label.into());
+        let label = label.into();
+
+        let changed = {
+            let mut state = self.node.state.write();
+
+            let changed = state.task.label != label;
+
+            state.task.label = label;
+
+            changed
+        };
+
+        if changed {
+            self.session.notify();
+        }
+    }
+
+    /// Sets the task's completion, notifying the observer when it changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UpdateError::NotWork`] when the task is a group. A rejected
+    /// call changes nothing and sends no hint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (progress, _reporter) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
+    ///
+    /// progress
+    ///     .set_completion(Completion::Determinate {
+    ///         completed: 1,
+    ///         total: 4,
+    ///     })
+    ///     .unwrap();
+    /// ```
+    pub fn set_completion(&self, completion: Completion) -> Result<(), UpdateError> {
+        self.change_completion(|_| completion)
+    }
+
+    /// Sets the task's completed unit count, notifying the observer when it changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UpdateError::NotWork`] when the task is a group. A rejected
+    /// call changes nothing and sends no hint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (progress, reporter) = Progress::new(
+    ///     Task::work(Completion::Discovering { completed: 1 }),
+    ///     Arc::new(NopObserver),
+    /// );
+    ///
+    /// progress.set_completed(2).unwrap();
+    ///
+    /// assert_eq!(reporter.report().completed, 2);
+    /// ```
+    pub fn set_completed(&self, completed: usize) -> Result<(), UpdateError> {
+        self.change_completion(|completion| completion.with_completed(completed))
+    }
+
+    /// Sets the task's total unit count, notifying the observer when it changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UpdateError::NotWork`] when the task is a group. A rejected
+    /// call changes nothing and sends no hint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (progress, reporter) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
+    ///
+    /// progress.set_total(4).unwrap();
+    ///
+    /// assert_eq!(reporter.report().total, 4);
+    /// ```
+    pub fn set_total(&self, total: usize) -> Result<(), UpdateError> {
+        self.change_completion(|completion| completion.with_total(total))
     }
 
     /// Increments the task's completed unit count by `1`.
     ///
-    /// # Performance
+    /// An indeterminate task becomes discovering.
     ///
-    /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one hint per setter call,
-    /// while `progress.update(|task| … )` only emits a single hint at the very end.
-    pub fn increment_completed(&self) {
-        self.update(|task| task.completed += 1);
+    /// # Errors
+    ///
+    /// Returns [`UpdateError::NotWork`] when the task is a group. A rejected
+    /// call changes nothing and sends no hint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (progress, reporter) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
+    ///
+    /// progress.increment_completed().unwrap();
+    ///
+    /// assert_eq!(reporter.report().completed, 1);
+    /// ```
+    pub fn increment_completed(&self) -> Result<(), UpdateError> {
+        self.change_completion(|completion| completion.incremented_by(1))
     }
 
     /// Increments the task's completed unit count by `increment`.
     ///
-    /// # Performance
+    /// The count saturates at `usize::MAX`. An indeterminate task becomes
+    /// discovering.
     ///
-    /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one hint per setter call,
-    /// while `progress.update(|task| … )` only emits a single hint at the very end.
-    pub fn increment_completed_by(&self, increment: usize) {
-        self.update(|task| task.completed += increment);
+    /// # Errors
+    ///
+    /// Returns [`UpdateError::NotWork`] when the task is a group. A rejected
+    /// call changes nothing and sends no hint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (progress, reporter) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
+    ///
+    /// progress.increment_completed_by(5).unwrap();
+    ///
+    /// assert_eq!(reporter.report().completed, 5);
+    /// ```
+    pub fn increment_completed_by(&self, increment: usize) -> Result<(), UpdateError> {
+        self.change_completion(|completion| completion.incremented_by(increment))
     }
 
-    /// Sets the task's completed unit count to `completed`.
+    /// Sets the task's state, notifying the observer when it changes.
     ///
-    /// # Performance
+    /// # Examples
     ///
-    /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one hint per setter call,
-    /// while `progress.update(|task| … )` only emits a single hint at the very end.
-    pub fn set_completed(&self, completed: usize) {
-        self.update(|task| task.completed = completed);
-    }
-
-    /// Sets the task's total unit count to `total`.
+    /// ```
+    /// use std::sync::Arc;
     ///
-    /// A `self.total` of `0` results in an indeterminate task progress.
+    /// use sitrep::{Completion, NopObserver, Progress, State, Task};
     ///
-    /// # Performance
+    /// let (progress, reporter) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
     ///
-    /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one hint per setter call,
-    /// while `progress.update(|task| … )` only emits a single hint at the very end.
-    pub fn set_total(&self, total: usize) {
-        self.update(|task| task.total = total);
-    }
-
-    /// Sets the task's state to `state`.
+    /// progress.set_state(State::Paused);
     ///
-    /// # Performance
-    ///
-    /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one hint per setter call,
-    /// while `progress.update(|task| … )` only emits a single hint at the very end.
+    /// assert_eq!(reporter.report().state, State::Paused);
+    /// ```
     pub fn set_state(&self, state: State) {
-        self.update(|task| task.state = state);
+        let changed = {
+            let mut node_state = self.node.state.write();
+
+            let changed = node_state.task.state != state;
+
+            node_state.task.state = state;
+
+            changed
+        };
+
+        if changed {
+            self.session.notify();
+        }
     }
 
-    /// Updates the associated task, notifying its observer afterwards.
-    ///
-    /// # Performance
-    ///
-    /// When making multiple changes prefer to use this method over multiple
-    /// individual calls to setters as those would emit one hint per setter call,
-    /// while `progress.update(|task| … )` only emits a single hint at the very end.
-    pub fn update(&self, update_task: impl FnOnce(&mut Task)) {
-        {
+    fn change_completion(
+        &self,
+        change: impl FnOnce(Completion) -> Completion,
+    ) -> Result<(), UpdateError> {
+        let changed = {
             let mut state = self.node.state.write();
-            update_task(&mut state.task);
+
+            let completion = match state.task.kind {
+                TaskKind::Work(completion) => completion,
+                TaskKind::Group => return Err(UpdateError::NotWork),
+            };
+
+            let next = change(completion);
+            let changed = next != completion;
+
+            state.task.kind = TaskKind::Work(next);
+
+            changed
+        };
+
+        if changed {
+            self.session.notify();
         }
 
-        self.session.notify();
+        Ok(())
     }
 }
 
