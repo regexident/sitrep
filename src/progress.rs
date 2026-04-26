@@ -60,8 +60,6 @@ struct ProgressState {
 
 /// The progress' relationships.
 struct ProgressRelationships {
-    /// The progress' parent progress, if there is one.
-    parent: Weak<Progress>,
     /// The progress' child progresses, if there are any.
     children: HashMap<ProgressId, Arc<Progress>>,
 }
@@ -83,9 +81,7 @@ impl Progress {
     /// Returned are the progress itself, as well as a `Reporter`
     /// which is used on the receiving end of the channel for obtaining reports.
     pub fn new(task: Task, observer: Arc<dyn Observer>) -> (Arc<Self>, Weak<impl Reporter>) {
-        let parent = Weak::new();
-
-        let progress = Self::new_impl(task, parent, observer);
+        let progress = Self::new_impl(task, observer);
         let reporter = Arc::downgrade(&progress);
 
         (progress, reporter)
@@ -99,7 +95,7 @@ impl Progress {
     pub fn new_with_parent(task: Task, parent: &Arc<Self>) -> Arc<Self> {
         let observer = parent.state.read().observer.clone();
 
-        let child = Self::new_impl(task, Arc::downgrade(parent), observer);
+        let child = Self::new_impl(task, observer);
 
         parent
             .relationships
@@ -114,11 +110,11 @@ impl Progress {
         child
     }
 
-    fn new_impl(task: Task, parent: Weak<Self>, observer: Arc<dyn Observer>) -> Arc<Self> {
+    fn new_impl(task: Task, observer: Arc<dyn Observer>) -> Arc<Self> {
         let id = ProgressId::new_unique();
         let children = HashMap::new();
 
-        let relationships = RwLock::new(ProgressRelationships { parent, children });
+        let relationships = RwLock::new(ProgressRelationships { children });
 
         let state = RwLock::new(ProgressState { task, observer });
 
@@ -127,28 +123,6 @@ impl Progress {
             relationships,
             state,
         })
-    }
-
-    /// Returns the progress' parent, or `None` if `self` has no parent.
-    #[must_use]
-    pub fn parent(self: &Arc<Self>) -> Option<Arc<Self>> {
-        self.relationships.read().parent.upgrade()
-    }
-
-    /// Returns the progress' children.
-    pub fn children(self: &Arc<Self>) -> impl Iterator<Item = Arc<Self>> {
-        self.relationships
-            .read()
-            .children
-            .values()
-            .map(Arc::clone)
-            .collect::<Vec<_>>()
-            .into_iter()
-    }
-
-    /// Returns the child with the given `id` within the tree, or `None` if it doesn't exist.
-    pub fn child(self: &Arc<Self>, id: ProgressId) -> Option<Arc<Progress>> {
-        self.relationships.read().children.get(&id).cloned()
     }
 
     /// Returns the associated unique ID.
@@ -165,12 +139,6 @@ impl Progress {
     /// while `progress.update(|task| … )` only emits a single event at the very end.
     pub fn set_label(self: &Arc<Self>, label: impl Into<Option<Cow<'static, str>>>) {
         self.update(|task| task.label = label.into());
-    }
-
-    /// Returns the task's label.
-    #[must_use]
-    pub fn label(self: &Arc<Self>) -> Option<Cow<'static, str>> {
-        self.state.read().task.label.clone()
     }
 
     /// Increments the task's completed unit count by `1`.
@@ -206,12 +174,6 @@ impl Progress {
         self.update(|task| task.completed = completed);
     }
 
-    /// Returns the task's completed unit count.
-    #[must_use]
-    pub fn completed(self: &Arc<Self>) -> usize {
-        self.state.read().task.completed
-    }
-
     /// Sets the task's total unit count to `total`.
     ///
     /// A `self.total` of `0` results in an indeterminate task progress.
@@ -225,12 +187,6 @@ impl Progress {
         self.update(|task| task.total = total);
     }
 
-    /// Returns the task's total unit count.
-    #[must_use]
-    pub fn total(self: &Arc<Self>) -> usize {
-        self.state.read().task.total
-    }
-
     /// Sets the task's state to `state`.
     ///
     /// # Performance
@@ -240,12 +196,6 @@ impl Progress {
     /// while `progress.update(|task| … )` only emits a single event at the very end.
     pub fn set_state(self: &Arc<Self>, state: State) {
         self.update(|task| task.state = state);
-    }
-
-    /// Returns the task's state.
-    #[must_use]
-    pub fn state(self: &Arc<Self>) -> State {
-        self.state.read().task.state
     }
 
     /// Updates the associated task, emitting a corresponding event afterwards.
@@ -302,12 +252,10 @@ impl std::fmt::Debug for Progress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let relationships = self.relationships.read();
 
-        let parent = relationships.parent.upgrade().map(|parent| parent.id());
         let children: Vec<&ProgressId> = relationships.children.keys().collect();
 
         f.debug_struct("Progress")
             .field("id", &self.id)
-            .field("parent", &parent)
             .field("children", &children)
             .field("report", &self.report())
             .finish()

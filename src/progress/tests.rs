@@ -202,8 +202,7 @@ mod debug {
         };
 
         let actual = format!("{progress:?}");
-        let expected =
-            format!("Progress {{ id: {id:?}, parent: None, children: [], report: {report:?} }}");
+        let expected = format!("Progress {{ id: {id:?}, children: [], report: {report:?} }}");
 
         assert_eq!(actual, expected);
     }
