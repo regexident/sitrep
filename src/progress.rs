@@ -74,32 +74,6 @@ pub trait Controller: Send + Sync {
     /// or `None` if it doesn't exist.
     #[must_use]
     fn get(self: &Arc<Self>, progress_id: ProgressId) -> Option<Arc<Self>>;
-
-    /// Returns `true` if the task is pausable, otherwise `false`.
-    #[must_use]
-    fn is_pausable(self: &Arc<Self>) -> bool;
-
-    /// Returns `true` if the task is paused, otherwise `false`.
-    #[must_use]
-    fn is_paused(self: &Arc<Self>) -> bool;
-
-    /// Sets the state of the corresponding `Progress` task
-    /// (and all its running sub-tasks) to `Paused`, recursively.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ControlError::NotPausable`] if the task is not pausable
-    /// (i.e., [`is_pausable()`](Self::is_pausable) returns `false`).
-    fn pause(self: &Arc<Self>) -> Result<(), crate::ControlError>;
-
-    /// Sets the state of the corresponding `Progress` task
-    /// (and all its paused sub-tasks) to `Running`, recursively.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ControlError::NotPausable`] if the task is not pausable
-    /// (i.e., [`is_pausable()`](Self::is_pausable) returns `false`).
-    fn resume(self: &Arc<Self>) -> Result<(), crate::ControlError>;
 }
 
 /// The progress' state.
@@ -356,17 +330,6 @@ impl Progress {
         self.state.read().task.state
     }
 
-    /// Sets whether or not the task is pausable.
-    ///
-    /// # Performance
-    ///
-    /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one event per setter call,
-    /// while `progress.update(|task| … )` only emits a single event at the very end.
-    pub fn set_pausable(self: &Arc<Self>, pausable: bool) {
-        self.update(|task| task.is_pausable = pausable);
-    }
-
     /// Updates the associated task, emitting a corresponding event afterwards.
     ///
     /// # Performance
@@ -462,72 +425,6 @@ impl Controller for Progress {
         children
             .values()
             .find_map(|progress| progress.get(progress_id))
-    }
-
-    fn is_pausable(self: &Arc<Self>) -> bool {
-        self.state.read().task.is_pausable
-    }
-
-    fn is_paused(self: &Arc<Self>) -> bool {
-        self.state.read().task.state == State::Paused
-    }
-
-    fn pause(self: &Arc<Self>) -> Result<(), crate::ControlError> {
-        if !self.is_pausable() {
-            return Err(crate::ControlError::NotPausable);
-        }
-
-        {
-            let guard = &mut self.state.write();
-
-            if guard.task.state == State::Running {
-                guard.task.state = State::Paused;
-            }
-        } // Release write lock before recursing
-
-        // Now recursively pause children
-        let children: Vec<_> = self
-            .relationships
-            .read()
-            .children
-            .values()
-            .cloned()
-            .collect();
-
-        for child in children {
-            child.pause()?;
-        }
-
-        Ok(())
-    }
-
-    fn resume(self: &Arc<Self>) -> Result<(), crate::ControlError> {
-        if !self.is_pausable() {
-            return Err(crate::ControlError::NotPausable);
-        }
-
-        {
-            let guard = &mut self.state.write();
-
-            if guard.task.state == State::Paused {
-                guard.task.state = State::Running;
-            }
-        } // Release write lock before recursing
-
-        // Now recursively resume children
-        let children: Vec<_> = self
-            .relationships
-            .read()
-            .children
-            .values()
-            .cloned()
-            .collect();
-
-        for child in children {
-            child.resume()?;
-        }
-
-        Ok(())
     }
 }
 

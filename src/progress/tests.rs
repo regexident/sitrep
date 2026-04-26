@@ -449,71 +449,10 @@ mod concurrent {
         let report = parent.report();
         assert_eq!(report.progress_id, parent.id());
     }
-
-    #[test]
-    fn concurrent_pause_resume() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        let task = Task::default().pausable();
-        let (progress, _reporter) = Progress::new(task, erased_observer);
-
-        // Spawn threads that pause and resume concurrently
-        let handles: Vec<_> = (0..10)
-            .map(|i| {
-                let progress = Arc::clone(&progress);
-                std::thread::spawn(move || {
-                    for _ in 0..100 {
-                        if i % 2 == 0 {
-                            let _ = progress.pause();
-                        } else {
-                            let _ = progress.resume();
-                        }
-                    }
-                })
-            })
-            .collect();
-
-        // Wait for all threads to complete
-        for handle in handles {
-            handle.join().unwrap();
-        }
-
-        // Verify progress is still in a valid state
-        let report = progress.report();
-        assert_eq!(report.progress_id, progress.id());
-    }
 }
 
 mod error_conditions {
     use super::*;
-
-    #[test]
-    fn pause_on_non_pausable_task() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        // Create a task that is NOT pausable
-        let task = Task::default();
-        let (progress, _reporter) = Progress::new(task, erased_observer);
-
-        // Attempting to pause should return an error
-        let result = progress.pause();
-        assert!(result.is_err());
-        assert_eq!(result.unwrap_err(), crate::ControlError::NotPausable);
-    }
-
-    #[test]
-    fn resume_on_non_pausable_task() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        // Create a task that is NOT pausable
-        let task = Task::default();
-        let (progress, _reporter) = Progress::new(task, erased_observer);
-
-        // Attempting to resume should return an error
-        let result = progress.resume();
-        assert!(result.is_err());
-        assert_eq!(result.unwrap_err(), crate::ControlError::NotPausable);
-    }
 
     #[test]
     #[should_panic(expected = "not a child")]
@@ -528,44 +467,5 @@ mod error_conditions {
 
         // Now trying to detach again should panic because it's no longer a child
         parent.detach_child(&not_a_child, Arc::new(NopObserver));
-    }
-
-    #[test]
-    fn pause_propagates_to_children() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        let task = Task::default().pausable();
-        let (parent, _reporter) = Progress::new(task, erased_observer);
-
-        let child_task = Task::default().pausable();
-        let child = Progress::new_with_parent(child_task, &parent);
-
-        let grandchild_task = Task::default().pausable();
-        let grandchild = Progress::new_with_parent(grandchild_task, &child);
-
-        // Pause the parent
-        parent.pause().unwrap();
-
-        // Verify all are paused
-        assert!(parent.is_paused());
-        assert!(child.is_paused());
-        assert!(grandchild.is_paused());
-    }
-
-    #[test]
-    fn pause_fails_if_child_not_pausable() {
-        let (_observer, erased_observer) = SpyObserver::new();
-
-        let task = Task::default().pausable();
-        let (parent, _reporter) = Progress::new(task, erased_observer);
-
-        // Create a child that is NOT pausable
-        let child_task = Task::default();
-        let _child = Progress::new_with_parent(child_task, &parent);
-
-        // Attempting to pause parent should fail because child is not pausable
-        let result = parent.pause();
-        assert!(result.is_err());
-        assert_eq!(result.unwrap_err(), crate::ControlError::NotPausable);
     }
 }

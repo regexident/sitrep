@@ -28,8 +28,6 @@ pub struct Task {
     pub total: usize,
     /// The task's state.
     pub state: State,
-    /// Whether or not the task is pausable.
-    pub is_pausable: bool,
 }
 
 impl Task {
@@ -56,14 +54,6 @@ impl Task {
     /// A `self.total` of `0` results in an indeterminate task progress.
     pub fn total(mut self, total: usize) -> Self {
         self.total = total;
-        self
-    }
-
-    /// Builder-style method for marking the task as being pausable.
-    ///
-    /// The default is `false` (i.e. non-pausable).
-    pub fn pausable(mut self) -> Self {
-        self.is_pausable = true;
         self
     }
 
