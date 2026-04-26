@@ -2,7 +2,6 @@
 
 //! Frontend-agnostic progress reporting.
 
-mod error;
 mod event;
 mod observer;
 mod progress;
@@ -10,7 +9,6 @@ mod report;
 mod task;
 
 pub use self::{
-    error::ControlError,
     event::{DetachmentEvent, Event, UpdateEvent},
     observer::{NopObserver, StdMpscObserver},
     progress::{Controller, DetachedObserver, Observer, Progress, ProgressId, Reporter},
