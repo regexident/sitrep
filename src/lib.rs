@@ -2,6 +2,7 @@
 
 //! Frontend-agnostic progress reporting.
 
+mod error;
 mod observer;
 mod progress;
 mod report;
@@ -12,6 +13,7 @@ mod task;
 mod test_support;
 
 pub use self::{
+    error::{GraphError, UpdateError},
     observer::{NopObserver, Observer, StdMpscObserver},
     progress::{Progress, ProgressId},
     report::{Report, Reporter},
