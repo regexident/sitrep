@@ -357,3 +357,335 @@ mod concurrent {
     }
 }
 
+mod typed_updates {
+    use super::*;
+
+    fn assert_fraction(actual: Option<f64>, expected: f64) {
+        let actual = actual.expect("expected a fraction");
+
+        assert!(
+            (actual - expected).abs() <= 1e-12,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn update_applies_all_fields_with_one_hint() {
+        let (observer, erased_observer) = HintCounter::new();
+
+        let (progress, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
+
+        progress
+            .update(
+                TaskUpdate::new()
+                    .label(Some("a".into()))
+                    .completion(Completion::Determinate {
+                        completed: 2,
+                        total: 4,
+                    })
+                    .state(State::Paused),
+            )
+            .unwrap();
+
+        let report = reporter.report();
+
+        assert_eq!(report.label, Some(Cow::Borrowed("a")));
+        assert_eq!(
+            report.kind,
+            TaskKind::Work(Completion::Determinate {
+                completed: 2,
+                total: 4,
+            })
+        );
+        assert_eq!((report.completed, report.total), (2, 4));
+        assert_fraction(report.fraction, 0.5);
+        assert_eq!(report.state, State::Paused);
+        assert_eq!(observer.count(), 1);
+    }
+
+    #[test]
+    fn completion_batch_on_group_is_rejected_whole() {
+        let (observer, erased_observer) = HintCounter::new();
+
+        let (progress, reporter) = Progress::new(Task::group().label("g"), erased_observer);
+
+        let error =
+            progress
+                .update(TaskUpdate::new().label(Some("x".into())).completion(
+                    Completion::Determinate {
+                        completed: 1,
+                        total: 1,
+                    },
+                ))
+                .unwrap_err();
+
+        assert_eq!(error, UpdateError::NotWork);
+        assert_eq!(error.to_string(), "only work tasks have a completion");
+        assert_eq!(reporter.report().label, Some(Cow::Borrowed("g")));
+        assert_eq!(observer.count(), 0);
+    }
+
+    #[test]
+    fn unchanged_updates_send_no_hint() {
+        let (observer, erased_observer) = HintCounter::new();
+
+        let (progress, _reporter) = Progress::new(
+            Task::work(Completion::Indeterminate).label("a"),
+            erased_observer,
+        );
+
+        progress.update(TaskUpdate::new()).unwrap();
+        progress
+            .update(
+                TaskUpdate::new()
+                    .label(Some("a".into()))
+                    .state(State::Running),
+            )
+            .unwrap();
+        progress.set_label(Some("a".into()));
+        progress.set_state(State::Running);
+
+        assert_eq!(observer.count(), 0);
+    }
+
+    #[test]
+    fn label_none_clears_label() {
+        let (observer, erased_observer) = HintCounter::new();
+
+        let (progress, reporter) = Progress::new(
+            Task::work(Completion::Indeterminate).label("a"),
+            erased_observer,
+        );
+
+        progress.update(TaskUpdate::new().label(None)).unwrap();
+
+        assert_eq!(reporter.report().label, None);
+        assert_eq!(observer.count(), 1);
+    }
+
+    #[test]
+    fn set_completed_promotes_and_preserves_total() {
+        let (_observer, erased_observer) = HintCounter::new();
+
+        let (progress, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
+
+        progress.set_completed(4).unwrap();
+
+        let report = reporter.report();
+
+        assert_eq!(
+            report.kind,
+            TaskKind::Work(Completion::Discovering { completed: 4 })
+        );
+        assert_eq!((report.completed, report.total), (4, 0));
+        assert_eq!(report.fraction, None);
+
+        progress
+            .set_completion(Completion::Determinate {
+                completed: 1,
+                total: 10,
+            })
+            .unwrap();
+        progress.set_completed(3).unwrap();
+
+        let report = reporter.report();
+
+        assert_eq!(
+            report.kind,
+            TaskKind::Work(Completion::Determinate {
+                completed: 3,
+                total: 10,
+            })
+        );
+        assert_fraction(report.fraction, 0.3);
+    }
+
+    #[test]
+    fn set_total_makes_determinate() {
+        let (_observer, erased_observer) = HintCounter::new();
+
+        let (progress, reporter) = Progress::new(
+            Task::work(Completion::Discovering { completed: 4 }),
+            erased_observer,
+        );
+
+        progress.set_total(0).unwrap();
+
+        let report = reporter.report();
+
+        assert_eq!(
+            report.kind,
+            TaskKind::Work(Completion::Determinate {
+                completed: 4,
+                total: 0,
+            })
+        );
+        assert_eq!((report.completed, report.total), (4, 0));
+        assert_eq!(report.fraction, None);
+
+        let (_observer, erased_observer) = HintCounter::new();
+
+        let (progress, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
+
+        progress.set_total(5).unwrap();
+
+        let report = reporter.report();
+
+        assert_eq!(
+            report.kind,
+            TaskKind::Work(Completion::Determinate {
+                completed: 0,
+                total: 5,
+            })
+        );
+        assert_fraction(report.fraction, 0.0);
+    }
+
+    #[test]
+    fn increments_saturate_and_promote() {
+        let (_observer, erased_observer) = HintCounter::new();
+
+        let (progress, reporter) = Progress::new(
+            Task::work(Completion::Determinate {
+                completed: usize::MAX - 1,
+                total: usize::MAX,
+            }),
+            erased_observer,
+        );
+
+        progress.increment_completed_by(5).unwrap();
+
+        assert_eq!(
+            reporter.report().kind,
+            TaskKind::Work(Completion::Determinate {
+                completed: usize::MAX,
+                total: usize::MAX,
+            })
+        );
+
+        let (_observer, erased_observer) = HintCounter::new();
+
+        let (progress, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
+
+        progress.increment_completed().unwrap();
+
+        assert_eq!(
+            reporter.report().kind,
+            TaskKind::Work(Completion::Discovering { completed: 1 })
+        );
+
+        progress.set_completion(Completion::Indeterminate).unwrap();
+
+        let report = reporter.report();
+
+        assert_eq!(report.kind, TaskKind::Work(Completion::Indeterminate));
+        assert_eq!((report.completed, report.total), (0, 0));
+    }
+
+    #[test]
+    fn completion_setters_reject_group() {
+        let (observer, erased_observer) = HintCounter::new();
+
+        let (progress, reporter) = Progress::new(Task::group(), erased_observer);
+
+        assert_eq!(
+            progress.set_completion(Completion::Determinate {
+                completed: 1,
+                total: 1,
+            }),
+            Err(UpdateError::NotWork)
+        );
+        assert_eq!(progress.set_completed(1), Err(UpdateError::NotWork));
+        assert_eq!(progress.set_total(1), Err(UpdateError::NotWork));
+        assert_eq!(progress.increment_completed(), Err(UpdateError::NotWork));
+        assert_eq!(
+            progress.increment_completed_by(1),
+            Err(UpdateError::NotWork)
+        );
+
+        let report = reporter.report();
+
+        assert_eq!(report.kind, TaskKind::Group);
+        assert_eq!((report.completed, report.total), (0, 0));
+        assert_eq!(observer.count(), 0);
+    }
+
+    #[test]
+    fn state_is_not_inferred() {
+        let (_observer, erased_observer) = HintCounter::new();
+
+        let (root, reporter) = Progress::new(Task::group(), erased_observer);
+        let child = root
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
+
+        child
+            .set_completion(Completion::Determinate {
+                completed: 10,
+                total: 10,
+            })
+            .unwrap();
+
+        let root_report = reporter.report();
+        let child_report = root_report.subreports[0].clone();
+
+        assert_eq!(child_report.state, State::Running);
+        assert_eq!(root_report.state, State::Running);
+
+        child.set_state(State::Finished);
+
+        assert_eq!(reporter.report().state, State::Running);
+
+        child.set_state(State::Running);
+
+        let root_report = reporter.report();
+
+        assert_eq!(root_report.subreports[0].state, State::Running);
+    }
+
+    #[test]
+    fn add_child_rejects_work_parent_and_invalid_weight() {
+        let (observer, erased_observer) = HintCounter::new();
+
+        let (work_parent, work_reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
+
+        let error = work_parent
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap_err();
+
+        assert_eq!(error, GraphError::NotAGroup);
+        assert_eq!(error.to_string(), "only group tasks can have children");
+        assert!(work_reporter.report().subreports.is_empty());
+
+        let error = work_parent
+            .add_child(Task::work(Completion::Indeterminate), 0.0)
+            .unwrap_err();
+
+        assert_eq!(error, GraphError::NotAGroup);
+
+        let (group_observer, erased_observer) = HintCounter::new();
+
+        let (group, group_reporter) = Progress::new(Task::group(), erased_observer);
+
+        for weight in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let error = group
+                .add_child(Task::work(Completion::Indeterminate), weight)
+                .unwrap_err();
+
+            assert_eq!(error, GraphError::InvalidWeight);
+            assert_eq!(
+                error.to_string(),
+                "link weight must be finite and strictly positive"
+            );
+            assert!(group_reporter.report().subreports.is_empty());
+        }
+
+        assert_eq!(observer.count(), 0);
+        assert_eq!(group_observer.count(), 0);
+    }
+}
