@@ -12,7 +12,7 @@ use std::{
 use parking_lot::RwLock;
 
 use crate::{
-    error::UpdateError,
+    error::{GraphError, UpdateError},
     observer::Observer,
     report::{Report, Reporter},
     session::Session,
@@ -44,8 +44,8 @@ pub(crate) struct NodeState {
 
 /// The relationships of a node.
 pub(crate) struct Relationships {
-    /// The node's child nodes, if there are any.
-    children: HashMap<ProgressId, Arc<Node>>,
+    /// The node's child nodes and the weights of the edges to them.
+    children: HashMap<ProgressId, (Arc<Node>, f64)>,
 }
 
 /// A node in a progress tree.
@@ -151,24 +151,49 @@ impl Progress {
         (progress, reporter)
     }
 
-    /// Creates a progress for `task` as a child of `parent`.
+    /// Adds `task` as a child reached by an edge of `weight`.
     ///
-    /// The new handle joins the parent's session and shares its observer.
+    /// The new handle joins this progress' session and shares its observer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphError::NotAGroup`] when `self` is a work task, and
+    /// [`GraphError::InvalidWeight`] unless `weight` is finite and strictly
+    /// positive. A rejected call changes nothing and sends no hint.
     ///
     /// # Examples
     ///
     /// ```
     /// use std::sync::Arc;
     ///
-    /// use sitrep::{NopObserver, Progress, Task};
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (parent, _reporter) = Progress::new(Task::default(), Arc::new(NopObserver));
-    /// let child = Progress::new_with_parent(Task::default(), &parent);
+    /// let (group, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
     ///
-    /// assert_ne!(child.id(), parent.id());
+    /// let child = group
+    ///     .add_child(
+    ///         Task::work(Completion::Determinate {
+    ///             completed: 1,
+    ///             total: 2,
+    ///         }),
+    ///         1.0,
+    ///     )
+    ///     .unwrap();
+    ///
+    /// assert_eq!(child.id(), reporter.report().subreports[0].progress_id);
     /// ```
-    pub fn new_with_parent(task: Task, parent: &Self) -> Self {
-        let session = Arc::clone(&parent.session);
+    pub fn add_child(&self, task: Task, weight: f64) -> Result<Self, GraphError> {
+        let kind = self.node.state.read().task.kind;
+
+        if kind != TaskKind::Group {
+            return Err(GraphError::NotAGroup);
+        }
+
+        if !(weight.is_finite() && weight > 0.0) {
+            return Err(GraphError::InvalidWeight);
+        }
+
+        let session = Arc::clone(&self.session);
         session.acquire_writer();
 
         let child = Self {
@@ -176,16 +201,15 @@ impl Progress {
             session,
         };
 
-        parent
-            .node
+        self.node
             .relationships
             .write()
             .children
-            .insert(child.id(), Arc::clone(&child.node));
+            .insert(child.id(), (Arc::clone(&child.node), weight));
 
         child.session.notify();
 
-        child
+        Ok(child)
     }
 
     /// Returns the associated unique ID.
