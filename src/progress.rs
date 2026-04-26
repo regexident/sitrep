@@ -75,17 +75,9 @@ pub trait Controller: Send + Sync {
     #[must_use]
     fn get(self: &Arc<Self>, progress_id: ProgressId) -> Option<Arc<Self>>;
 
-    /// Returns `true` if the task is cancelable, otherwise `false`.
-    #[must_use]
-    fn is_cancelable(self: &Arc<Self>) -> bool;
-
     /// Returns `true` if the task is pausable, otherwise `false`.
     #[must_use]
     fn is_pausable(self: &Arc<Self>) -> bool;
-
-    /// Returns `true` if the task is canceled, otherwise `false`.
-    #[must_use]
-    fn is_canceled(self: &Arc<Self>) -> bool;
 
     /// Returns `true` if the task is paused, otherwise `false`.
     #[must_use]
@@ -108,15 +100,6 @@ pub trait Controller: Send + Sync {
     /// Returns [`ControlError::NotPausable`] if the task is not pausable
     /// (i.e., [`is_pausable()`](Self::is_pausable) returns `false`).
     fn resume(self: &Arc<Self>) -> Result<(), crate::ControlError>;
-
-    /// Sets the state of the corresponding `Progress` task
-    /// (and all its running/paused sub-tasks) to `Canceled`, recursively.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ControlError::NotCancelable`] if the task is not cancelable
-    /// (i.e., [`is_cancelable()`](Self::is_cancelable) returns `false`).
-    fn cancel(self: &Arc<Self>) -> Result<(), crate::ControlError>;
 }
 
 /// The progress' state.
@@ -373,17 +356,6 @@ impl Progress {
         self.state.read().task.state
     }
 
-    /// Sets whether or not the task is cancelable.
-    ///
-    /// # Performance
-    ///
-    /// When making multiple changes prefer to use the `update(…)` method over multiple
-    /// individual calls to setters as those would emit one event per setter call,
-    /// while `progress.update(|task| … )` only emits a single event at the very end.
-    pub fn set_cancelable(self: &Arc<Self>, cancelable: bool) {
-        self.update(|task| task.is_cancelable = cancelable);
-    }
-
     /// Sets whether or not the task is pausable.
     ///
     /// # Performance
@@ -492,16 +464,8 @@ impl Controller for Progress {
             .find_map(|progress| progress.get(progress_id))
     }
 
-    fn is_cancelable(self: &Arc<Self>) -> bool {
-        self.state.read().task.is_cancelable
-    }
-
     fn is_pausable(self: &Arc<Self>) -> bool {
         self.state.read().task.is_pausable
-    }
-
-    fn is_canceled(self: &Arc<Self>) -> bool {
-        self.state.read().task.state == State::Canceled
     }
 
     fn is_paused(self: &Arc<Self>) -> bool {
@@ -561,35 +525,6 @@ impl Controller for Progress {
 
         for child in children {
             child.resume()?;
-        }
-
-        Ok(())
-    }
-
-    fn cancel(self: &Arc<Self>) -> Result<(), crate::ControlError> {
-        if !self.is_cancelable() {
-            return Err(crate::ControlError::NotCancelable);
-        }
-
-        {
-            let guard = &mut self.state.write();
-
-            if [State::Paused, State::Running].contains(&guard.task.state) {
-                guard.task.state = State::Canceled;
-            }
-        } // Release write lock before recursing
-
-        // Now recursively cancel children
-        let children: Vec<_> = self
-            .relationships
-            .read()
-            .children
-            .values()
-            .cloned()
-            .collect();
-
-        for child in children {
-            child.cancel()?;
         }
 
         Ok(())
