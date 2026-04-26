@@ -1,0 +1,64 @@
+//! Errors for progress updates and graph edits.
+
+use std::fmt;
+
+/// An error returned when a task update is invalid for its task.
+///
+/// # Examples
+///
+/// ```
+/// use sitrep::UpdateError;
+///
+/// assert_eq!(
+///     UpdateError::NotWork.to_string(),
+///     "only work tasks have a completion"
+/// );
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateError {
+    /// The update set a completion on a group task.
+    NotWork,
+}
+
+impl fmt::Display for UpdateError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotWork => formatter.write_str("only work tasks have a completion"),
+        }
+    }
+}
+
+impl std::error::Error for UpdateError {}
+
+/// An error returned when a graph edit is invalid.
+///
+/// # Examples
+///
+/// ```
+/// use sitrep::GraphError;
+///
+/// assert_eq!(
+///     GraphError::InvalidWeight.to_string(),
+///     "link weight must be finite and strictly positive"
+/// );
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphError {
+    /// A child was added to a work task.
+    NotAGroup,
+    /// A link weight was not finite or not strictly positive.
+    InvalidWeight,
+}
+
+impl fmt::Display for GraphError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAGroup => formatter.write_str("only group tasks can have children"),
+            Self::InvalidWeight => {
+                formatter.write_str("link weight must be finite and strictly positive")
+            }
+        }
+    }
+}
+
+impl std::error::Error for GraphError {}
