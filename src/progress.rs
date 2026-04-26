@@ -68,14 +68,6 @@ pub trait Reporter: Send + Sync {
     fn report(self: &Arc<Self>) -> Report;
 }
 
-/// Types for controlling progress-tracked tasks.
-pub trait Controller: Send + Sync {
-    /// Returns the sub-progress with the given `id` within the tree,
-    /// or `None` if it doesn't exist.
-    #[must_use]
-    fn get(self: &Arc<Self>, progress_id: ProgressId) -> Option<Arc<Self>>;
-}
-
 /// The progress' state.
 struct ProgressState {
     /// An associated task.
@@ -110,10 +102,7 @@ impl Progress {
     ///
     /// Returned are the progress itself, as well as a `Reporter`
     /// which is used on the receiving end of the channel for obtaining reports.
-    pub fn new(
-        task: Task,
-        observer: Arc<dyn Observer>,
-    ) -> (Arc<Self>, Weak<impl Reporter + Controller>) {
+    pub fn new(task: Task, observer: Arc<dyn Observer>) -> (Arc<Self>, Weak<impl Reporter>) {
         let parent = Weak::new();
 
         let progress = Self::new_impl(task, parent, observer);
@@ -405,26 +394,6 @@ impl Reporter for Progress {
         use std::ops::Deref;
 
         self.deref().report()
-    }
-}
-
-impl Controller for Progress {
-    fn get(self: &Arc<Self>, progress_id: ProgressId) -> Option<Arc<Self>> {
-        if self.id == progress_id {
-            return Some(Arc::clone(self));
-        }
-
-        let children = &self.relationships.read().children;
-
-        let child = children.get(&progress_id);
-
-        if child.is_some() {
-            return child.cloned();
-        }
-
-        children
-            .values()
-            .find_map(|progress| progress.get(progress_id))
     }
 }
 

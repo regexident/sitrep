@@ -11,7 +11,7 @@ mod task;
 pub use self::{
     event::{DetachmentEvent, Event, UpdateEvent},
     observer::{NopObserver, StdMpscObserver},
-    progress::{Controller, DetachedObserver, Observer, Progress, ProgressId, Reporter},
+    progress::{DetachedObserver, Observer, Progress, ProgressId, Reporter},
     report::Report,
     task::{State, Task},
 };
