@@ -25,7 +25,7 @@ pub fn stand_alone(c: &mut Criterion) {
 
                         let handle = std::thread::spawn(move || {
                             for _ in 0..(ITERATIONS / threads) {
-                                progress.update(|_| ());
+                                progress.increment_completed().unwrap();
                             }
                         });
 
@@ -65,7 +65,7 @@ pub fn hierarchical(c: &mut Criterion) {
                                 // Poor man's deterministic pseudo-random sample using a prime-number:
                                 let idx = (t * i * 13) % progresses.len();
 
-                                progresses[idx].update(|_| ());
+                                progresses[idx].increment_completed().unwrap();
                             }
                         });
 

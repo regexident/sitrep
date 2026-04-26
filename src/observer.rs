@@ -32,10 +32,11 @@ impl StdMpscObserver {
     /// ```
     /// use std::sync::Arc;
     ///
-    /// use sitrep::{Progress, StdMpscObserver, Task};
+    /// use sitrep::{Completion, Progress, StdMpscObserver, Task};
     ///
     /// let (observer, receiver) = StdMpscObserver::channel();
-    /// let (progress, _reporter) = Progress::new(Task::default(), Arc::new(observer));
+    /// let (progress, _reporter) =
+    ///     Progress::new(Task::work(Completion::Indeterminate), Arc::new(observer));
     ///
     /// progress.set_label(Some("loading".into()));
     ///

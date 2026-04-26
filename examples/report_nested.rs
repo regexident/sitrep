@@ -1,29 +1,34 @@
 use std::{sync::Arc, thread, time::Duration};
 
-use sitrep::{Progress, StdMpscObserver, Task};
+use sitrep::{Completion, Progress, StdMpscObserver, Task};
 
 fn main() {
     let (observer, receiver) = StdMpscObserver::channel();
     let observer = Arc::new(observer);
 
-    let (parent, reporter) = Progress::new(Task::default(), observer);
+    let (parent, reporter) = Progress::new(Task::group(), observer);
 
     // The sending end of the progress report:
     let worker_handle = thread::spawn(move || {
         parent.set_label(Some("Crunching numbers ...".into()));
 
         for i in 0..3 {
-            let child = Progress::new_with_parent(Task::default(), &parent);
+            let child = parent
+                .add_child(
+                    Task::work(Completion::Determinate {
+                        completed: 0,
+                        total: 100,
+                    }),
+                    1.0,
+                )
+                .unwrap();
 
-            let total = 100;
-            child.set_total(total);
+            child.set_label(Some(format!("{}..{}", i * 100, i * 100 + 100).into()));
 
-            child.set_label(Some(format!("{}..{}", i * total, i * total + total).into()));
-
-            for completed in 1..=total {
+            for _ in 1..=100 {
                 thread::sleep(Duration::from_millis(25));
 
-                child.set_completed(completed);
+                child.increment_completed().unwrap();
             }
         }
     });
@@ -35,7 +40,7 @@ fn main() {
 
             println!(
                 "Progress updated: {fraction}% {label}",
-                fraction = 100.0 * report.fraction,
+                fraction = 100.0 * report.fraction.unwrap_or(0.0),
                 label = report.label.map_or(String::new(), |cow| (*cow).to_owned())
             );
         }

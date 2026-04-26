@@ -4,7 +4,7 @@ use criterion::{criterion_group, criterion_main, Criterion};
 
 use sitrep::{
     test_utils::{make_hierarchy, make_stand_alone},
-    Task,
+    Completion,
 };
 
 const ITERATIONS: usize = 10_000;
@@ -14,15 +14,17 @@ pub fn stand_alone(c: &mut Criterion) {
         let (progress, reporter) = make_stand_alone(None);
 
         // Make sure we actually have stuff to compute for the report:
-        progress.update(|task: &mut Task| {
-            task.label = Some("label".into());
-            task.completed = 1;
-            task.total = 10;
-        });
+        progress.set_label(Some("label".into()));
+        progress
+            .set_completion(Completion::Determinate {
+                completed: 1,
+                total: 10,
+            })
+            .unwrap();
 
         b.iter(|| {
             for _ in 0..ITERATIONS {
-                progress.update(|_| ());
+                progress.increment_completed().unwrap();
 
                 let report = reporter.report();
 
@@ -40,11 +42,13 @@ pub fn hierarchical(c: &mut Criterion) {
 
         // Make sure we actually have stuff to compute for the report:
         for progress in progresses.iter() {
-            progress.update(|task: &mut Task| {
-                task.label = Some("label".into());
-                task.completed = 1;
-                task.total = 10;
-            });
+            progress.set_label(Some("label".into()));
+            progress
+                .set_completion(Completion::Determinate {
+                    completed: 1,
+                    total: 10,
+                })
+                .unwrap();
         }
 
         b.iter(|| {
@@ -52,7 +56,7 @@ pub fn hierarchical(c: &mut Criterion) {
                 // Poor man's deterministic pseudo-random sample using a prime-number:
                 let idx = (i * 13) % progresses.len();
 
-                progresses[idx].update(|_| ());
+                progresses[idx].increment_completed().unwrap();
 
                 let report = reporter.report();
 
