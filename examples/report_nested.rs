@@ -1,6 +1,6 @@
 use std::{sync::Arc, thread, time::Duration};
 
-use sitrep::{Progress, Reporter, StdMpscObserver, Task};
+use sitrep::{Progress, StdMpscObserver, Task};
 
 fn main() {
     let (observer, receiver) = StdMpscObserver::channel();
@@ -31,12 +31,6 @@ fn main() {
     // The receiving end of the progress report:
     let reporter_handle = thread::spawn(move || {
         while receiver.recv().is_ok() {
-            // The reporter is only available as long as
-            // the corresponding progress is alive, too:
-            let Some(reporter) = reporter.upgrade() else {
-                break;
-            };
-
             let report = reporter.report();
 
             println!(

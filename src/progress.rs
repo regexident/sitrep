@@ -303,21 +303,6 @@ impl std::fmt::Debug for Progress {
     }
 }
 
-/// Types for generating progress reports.
-pub trait Reporter: Send + Sync {
-    /// Generates the full report for a progress.
-    #[must_use]
-    fn report(self: &Arc<Self>) -> Report;
-}
-
-impl Reporter for Progress {
-    fn report(self: &Arc<Self>) -> Report {
-        use std::ops::Deref;
-
-        self.deref().report()
-    }
-}
-
 #[doc(hidden)]
 #[cfg(any(test, feature = "test-utils"))]
 pub mod test_utils {

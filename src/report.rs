@@ -1,8 +1,8 @@
 //! A progress' report.
 
-use std::borrow::Cow;
+use std::{borrow::Cow, fmt, sync::Arc};
 
-use crate::{task::State, ProgressId};
+use crate::{progress::Node, task::State, ProgressId};
 
 /// A progress' report.
 #[derive(Clone, PartialEq, Debug)]
@@ -76,5 +76,50 @@ impl Report {
 
     pub(crate) fn discrete(&self) -> (usize, usize) {
         (self.completed, self.total)
+    }
+}
+
+/// Generates reports for a progress tree.
+///
+/// A reporter owns readable node data but not the writer session, so it stays
+/// usable after the last progress handle drops.
+#[derive(Clone)]
+pub struct Reporter {
+    /// The root node reported on.
+    root: Arc<Node>,
+}
+
+impl Reporter {
+    pub(crate) fn new(root: Arc<Node>) -> Self {
+        Self { root }
+    }
+
+    /// Generates the full report for the progress tree.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{NopObserver, Progress, Task};
+    ///
+    /// let (progress, reporter) = Progress::new(Task::default(), Arc::new(NopObserver));
+    ///
+    /// progress.set_label(Some("loading".into()));
+    ///
+    /// assert_eq!(reporter.report().label.as_deref(), Some("loading"));
+    /// ```
+    #[must_use]
+    pub fn report(&self) -> Report {
+        self.root.report()
+    }
+}
+
+impl fmt::Debug for Reporter {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Reporter")
+            .field("root", &self.root.id())
+            .finish()
     }
 }
