@@ -124,9 +124,12 @@ impl Progress {
     /// ```
     /// use std::sync::Arc;
     ///
-    /// use sitrep::{NopObserver, Progress, Task};
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(Task::default(), Arc::new(NopObserver));
+    /// let (progress, reporter) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
     ///
     /// progress.set_label(Some("loading".into()));
     ///
@@ -551,28 +554,30 @@ pub mod test_utils {
     pub fn make_stand_alone(observer: Option<Arc<dyn Observer>>) -> (Progress, Reporter) {
         let observer = observer.unwrap_or_else(|| Arc::new(NopObserver));
 
-        Progress::new(Task::default(), observer)
+        Progress::new(Task::work(Completion::Indeterminate), observer)
     }
 
     #[doc(hidden)]
     pub fn make_hierarchy() -> (Arc<Vec<Progress>>, Reporter) {
-        let (parent, reporter) = Progress::new(Task::default(), Arc::new(NopObserver));
+        let (root, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
 
-        let mut progresses = vec![parent.clone()];
+        let mut leaves = Vec::new();
 
         for _ in 1..=10 {
-            let child = Progress::new_with_parent(Task::default(), &parent);
-            progresses.push(child.clone());
+            let child = root
+                .add_child(Task::group(), 1.0)
+                .expect("a group accepts children");
 
             for _ in 1..=10 {
-                let grandchild = Progress::new_with_parent(Task::default(), &child);
-                progresses.push(grandchild);
+                let leaf = child
+                    .add_child(Task::work(Completion::Indeterminate), 1.0)
+                    .expect("a group accepts children");
+
+                leaves.push(leaf);
             }
         }
 
-        let progresses = Arc::new(progresses);
-
-        (progresses, reporter)
+        (Arc::new(leaves), reporter)
     }
 }
 

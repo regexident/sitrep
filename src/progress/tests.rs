@@ -77,9 +77,11 @@ mod session {
     fn observer_released_when_last_writer_drops() {
         let (observer, receiver) = StdMpscObserver::channel();
 
-        let (root, _reporter) = Progress::new(Task::default(), Arc::new(observer));
+        let (root, _reporter) = Progress::new(Task::group(), Arc::new(observer));
 
-        let child = Progress::new_with_parent(Task::default(), &root);
+        let child = root
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
         let clone = child.clone();
 
         loop {
@@ -104,7 +106,8 @@ mod session {
 
     #[test]
     fn reporter_outlives_writers() {
-        let (progress, reporter) = Progress::new(Task::default(), Arc::new(NopObserver));
+        let (progress, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), Arc::new(NopObserver));
         let root_id = progress.id();
 
         progress.set_label(Some("done".into()));
@@ -121,8 +124,10 @@ mod session {
     fn observer_reentry_sees_committed_data() {
         let observer = Arc::new(ReentryObserver::default());
 
-        let (progress, reporter) =
-            Progress::new(Task::default(), Arc::clone(&observer) as Arc<dyn Observer>);
+        let (progress, reporter) = Progress::new(
+            Task::work(Completion::Indeterminate),
+            Arc::clone(&observer) as Arc<dyn Observer>,
+        );
 
         *observer.reporter.lock() = Some(reporter);
         *observer.progress.lock() = Some(progress.clone());
@@ -167,9 +172,10 @@ mod update {
     fn stand_alone() {
         let (observer, erased_observer) = HintCounter::new();
 
-        let (progress, _reporter) = Progress::new(Task::default(), erased_observer);
+        let (progress, _reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
-        progress.update(|_| {});
+        progress.set_label(Some("a".into()));
 
         assert_eq!(observer.count(), 1);
     }
@@ -178,21 +184,23 @@ mod update {
     fn hierarchy() {
         let (observer, erased_observer) = HintCounter::new();
 
-        let (parent, _reporter) = Progress::new(Task::default(), erased_observer);
+        let (parent, _reporter) = Progress::new(Task::group(), erased_observer);
 
         assert_eq!(observer.count(), 0);
 
-        let child = Progress::new_with_parent(Task::default(), &parent);
+        let child = parent.add_child(Task::group(), 1.0).unwrap();
 
         assert_eq!(observer.count(), 1);
 
-        let grandchild = Progress::new_with_parent(Task::default(), &child);
+        let grandchild = child
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
 
         assert_eq!(observer.count(), 2);
 
-        parent.update(|_| {});
-        child.update(|_| {});
-        grandchild.update(|_| {});
+        parent.set_label(Some("parent".into()));
+        child.set_label(Some("child".into()));
+        grandchild.set_label(Some("grandchild".into()));
 
         assert_eq!(observer.count(), 5);
     }
@@ -203,7 +211,8 @@ mod debug {
 
     #[test]
     fn fmt() {
-        let (progress, _reporter) = Progress::new(Task::default(), Arc::new(NopObserver));
+        let (progress, _reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), Arc::new(NopObserver));
 
         let id = progress.id();
         let actual = format!("{progress:?}");
@@ -220,13 +229,17 @@ mod report {
     fn stand_alone() {
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) = Progress::new(Task::default(), erased_observer);
+        let (progress, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
-        progress.update(|task| {
-            task.label = Some("label".into());
-            task.completed = 5;
-            task.total = 10;
-        });
+        progress
+            .update(TaskUpdate::new().label(Some("label".into())).completion(
+                Completion::Determinate {
+                    completed: 5,
+                    total: 10,
+                },
+            ))
+            .unwrap();
 
         let report = reporter.report();
 
@@ -234,7 +247,7 @@ mod report {
         assert_eq!(report.label.unwrap(), "label");
         assert_eq!(report.completed, 5);
         assert_eq!(report.total, 10);
-        assert_eq!(report.fraction, 0.5);
+        assert_eq!(report.fraction, Some(0.5));
         assert_eq!(report.subreports, vec![]);
     }
 
@@ -242,44 +255,39 @@ mod report {
     fn hierarchy() {
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (parent, reporter) = Progress::new(Task::default(), erased_observer);
-        let child = Progress::new_with_parent(Task::default(), &parent);
-        let grandchild = Progress::new_with_parent(Task::default(), &child);
+        let (parent, reporter) = Progress::new(Task::group(), erased_observer);
+        let child = parent.add_child(Task::group(), 1.0).unwrap();
+        let grandchild = child
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
 
-        parent.update(|task| {
-            task.label = Some("parent".into());
-            task.completed = 1;
-            task.total = 2;
-        });
+        parent.set_label(Some("parent".into()));
+        child.set_label(Some("child".into()));
+        grandchild.set_label(Some("grandchild".into()));
 
-        child.update(|task| {
-            task.label = Some("child".into());
-            task.completed = 1;
-            task.total = 2;
-        });
-
-        grandchild.update(|task| {
-            task.label = Some("grandchild".into());
-            task.completed = 1;
-            task.total = 2;
-        });
+        grandchild
+            .set_completion(Completion::Determinate {
+                completed: 1,
+                total: 2,
+            })
+            .unwrap();
 
         let parent_report = reporter.report();
 
         assert_eq!(parent_report.progress_id, parent.id());
         assert_eq!(parent_report.label.unwrap(), "parent");
-        assert_eq!(parent_report.completed, 3);
-        assert_eq!(parent_report.total, 6);
-        assert_eq!(parent_report.fraction, 0.5);
+        assert_eq!(parent_report.completed, 1);
+        assert_eq!(parent_report.total, 2);
+        assert_eq!(parent_report.fraction, Some(0.5));
         assert_eq!(parent_report.subreports.len(), 1);
 
         let child_report = parent_report.subreports[0].clone();
 
         assert_eq!(child_report.progress_id, child.id());
         assert_eq!(child_report.label.unwrap(), "child");
-        assert_eq!(child_report.completed, 2);
-        assert_eq!(child_report.total, 4);
-        assert_eq!(child_report.fraction, 0.5);
+        assert_eq!(child_report.completed, 1);
+        assert_eq!(child_report.total, 2);
+        assert_eq!(child_report.fraction, Some(0.5));
         assert_eq!(child_report.subreports.len(), 1);
 
         let grandchild_report = child_report.subreports[0].clone();
@@ -288,7 +296,7 @@ mod report {
         assert_eq!(grandchild_report.label.unwrap(), "grandchild");
         assert_eq!(grandchild_report.completed, 1);
         assert_eq!(grandchild_report.total, 2);
-        assert_eq!(grandchild_report.fraction, 0.5);
+        assert_eq!(grandchild_report.fraction, Some(0.5));
         assert_eq!(grandchild_report.subreports.len(), 0);
     }
 }
@@ -323,7 +331,8 @@ mod concurrent {
     fn concurrent_updates() {
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) = Progress::new(Task::default(), erased_observer);
+        let (progress, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         // Spawn multiple threads that update the progress concurrently
         let handles: Vec<_> = (0..10)
@@ -331,9 +340,7 @@ mod concurrent {
                 let progress = progress.clone();
                 std::thread::spawn(move || {
                     for j in 0..100 {
-                        progress.update(|task| {
-                            task.completed = i * 100 + j;
-                        });
+                        progress.set_completed(i * 100 + j).unwrap();
                     }
                 })
             })
@@ -349,3 +356,4 @@ mod concurrent {
         assert_eq!(report.progress_id, progress.id());
     }
 }
+

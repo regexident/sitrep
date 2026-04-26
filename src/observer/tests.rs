@@ -3,7 +3,7 @@ use std::{
     sync::{mpsc::TryRecvError, Arc},
 };
 
-use crate::{Progress, Task};
+use crate::{Completion, Progress, Task};
 
 use super::*;
 
@@ -11,7 +11,8 @@ use super::*;
 fn burst_coalesces_into_one_pending_hint() {
     let (observer, receiver) = StdMpscObserver::channel();
 
-    let (progress, _reporter) = Progress::new(Task::default(), Arc::new(observer));
+    let (progress, _reporter) =
+        Progress::new(Task::work(Completion::Indeterminate), Arc::new(observer));
 
     progress.set_label(Some("a".into()));
     progress.set_label(Some("b".into()));
@@ -25,7 +26,8 @@ fn burst_coalesces_into_one_pending_hint() {
 fn commit_after_drain_delivers_new_hint() {
     let (observer, receiver) = StdMpscObserver::channel();
 
-    let (progress, _reporter) = Progress::new(Task::default(), Arc::new(observer));
+    let (progress, _reporter) =
+        Progress::new(Task::work(Completion::Indeterminate), Arc::new(observer));
 
     progress.set_label(Some("a".into()));
 
@@ -43,7 +45,8 @@ fn dropped_receiver_does_not_affect_mutations() {
 
     drop(receiver);
 
-    let (progress, reporter) = Progress::new(Task::default(), Arc::new(observer));
+    let (progress, reporter) =
+        Progress::new(Task::work(Completion::Indeterminate), Arc::new(observer));
 
     progress.set_label(Some("kept".into()));
 
