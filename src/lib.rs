@@ -13,8 +13,8 @@ mod test_support;
 
 pub use self::{
     observer::{NopObserver, Observer, StdMpscObserver},
-    progress::{Progress, ProgressId, Reporter},
-    report::Report,
+    progress::{Progress, ProgressId},
+    report::{Report, Reporter},
     task::{State, Task},
 };
 

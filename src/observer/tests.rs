@@ -3,7 +3,7 @@ use std::{
     sync::{mpsc::TryRecvError, Arc},
 };
 
-use crate::{Progress, Reporter, Task};
+use crate::{Progress, Task};
 
 use super::*;
 
@@ -47,7 +47,7 @@ fn dropped_receiver_does_not_affect_mutations() {
 
     progress.set_label(Some("kept".into()));
 
-    let report = reporter.upgrade().unwrap().report();
+    let report = reporter.report();
 
     assert_eq!(report.label, Some(Cow::Borrowed("kept")));
 }

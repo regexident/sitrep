@@ -21,7 +21,7 @@ pub fn stand_alone(c: &mut Criterion) {
                     let mut handles = vec![];
 
                     for _ in 1..=threads {
-                        let progress = Arc::clone(&progress);
+                        let progress = progress.clone();
 
                         let handle = std::thread::spawn(move || {
                             for _ in 0..(ITERATIONS / threads) {

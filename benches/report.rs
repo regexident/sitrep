@@ -4,7 +4,7 @@ use criterion::{criterion_group, criterion_main, Criterion};
 
 use sitrep::{
     test_utils::{make_hierarchy, make_stand_alone},
-    Reporter, Task,
+    Task,
 };
 
 const ITERATIONS: usize = 10_000;
@@ -19,8 +19,6 @@ pub fn stand_alone(c: &mut Criterion) {
             task.completed = 1;
             task.total = 10;
         });
-
-        let reporter = reporter.upgrade().unwrap();
 
         b.iter(|| {
             for _ in 0..ITERATIONS {
@@ -48,8 +46,6 @@ pub fn hierarchical(c: &mut Criterion) {
                 task.total = 10;
             });
         }
-
-        let reporter = reporter.upgrade().unwrap();
 
         b.iter(|| {
             for i in 0..ITERATIONS {
