@@ -5,6 +5,7 @@
 mod observer;
 mod progress;
 mod report;
+mod session;
 mod task;
 
 #[cfg(test)]
