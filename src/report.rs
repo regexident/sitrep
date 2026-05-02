@@ -157,3 +157,5 @@ impl fmt::Debug for Reporter {
     }
 }
 
+#[cfg(test)]
+mod tests;
