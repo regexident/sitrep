@@ -22,16 +22,27 @@ Please make sure to add your changes to the appropriate categories:
 
 - Added `StdMpscObserver::channel()`, returning the observer and a `std::sync::mpsc::Receiver<()>`. Notifications coalesce, so producers never block on a slow or absent receiver.
 - Added `Clone` for `Progress`; each clone registers another writer in the shared session.
+- Added `Completion` (`Indeterminate`, `Discovering` & `Determinate`), `TaskKind` (`Work` & `Group`), `Task::work()` and `Task::group()`.
+- Added `Completion::counts()` and `Completion::fraction()`.
+- Added `TaskUpdate` for batched task edits and `Progress::set_completion()`.
+- Added `Progress::add_child(task, weight)` for weighted child links on group tasks.
+- Added `UpdateError` (`NotWork`) and `GraphError` (`NotAGroup` & `InvalidWeight`).
+- Added the `Report::kind` field, exposing the reported task's `TaskKind`.
 
 ### Changed
 
 - Replaced `Observer::observe(&self, Event)` with payload-free `Observer::notify(&self)`. A notification only signals that a fresh report may differ from one obtained earlier.
 - Turned `Reporter` from a trait into a concrete, cloneable struct that remains usable after the last `Progress` handle drops.
 - Changed return type of `Progress::new()` from `(Arc<Progress>, Weak<impl Reporter>)` to `(Progress, Reporter)`.
-- Changed `Progress::new_with_parent()` to take `&Progress` and return `Progress`.
+- Replaced `Progress::new_with_parent()` with `Progress::add_child()`, which requires a group task as parent and a finite, strictly positive weight. Rejected additions change nothing and send no hint.
 - Changed `Progress` setters and `update()` to take `&self` instead of `&Arc<Self>`.
+- Changed `Progress::update()` to take a `TaskUpdate` instead of a closure and to return `Result<(), UpdateError>`. Rejected updates leave the task unchanged.
+- Changed the completion setters (`set_completion`, `set_completed`, `set_total`, `increment_completed` & `increment_completed_by`) to return `Result<(), UpdateError>` and to reject completion edits on group tasks.
+- Changed `Progress` setters and `update()` to notify the observer only when a value actually changes.
 - Changed `Progress`'s `Debug` output to only include `id`.
 - Changed the observer lifecycle: the observer is released when the last `Progress` handle drops, and notifications are delivered after internal locks are released, so observers may re-enter the progress tree.
+- Changed `Report::fraction` from `f64` to `Option<f64>`; it is `None` when the total is unknown.
+- Changed group reports to aggregate their children's fractions as a weighted mean, using the weights passed to `Progress::add_child()`.
 
 ### Deprecated
 
@@ -59,6 +70,8 @@ Please make sure to add your changes to the appropriate categories:
   - `Progress::attach_child()`, `Progress::detach_child()` & `Progress::detach_from_parent()`.
 - Removed progress tree introspection through `Progress::parent()`, `Progress::children()` & `Progress::child()`.
 - Removed `Progress` getters `label()`, `completed()`, `total()` & `state()`; read these values from `Report` instead.
+- Removed the `Task` fields `completed` and `total`, the `Task::completed()` and `Task::total()` builder methods, and `Task`'s `Default` implementation; use `Task::work()` with a `Completion` instead.
+- Removed the `Report::is_indeterminate` field; check `Report::fraction` for `None` instead.
 
 ### Fixed
 
