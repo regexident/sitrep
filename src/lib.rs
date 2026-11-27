@@ -3,6 +3,7 @@
 //! Frontend-agnostic progress reporting.
 
 mod error;
+mod graph;
 mod observer;
 mod progress;
 mod report;
