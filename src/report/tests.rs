@@ -222,3 +222,97 @@ mod aggregation {
     }
 }
 
+mod records {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    fn sorted_links(links: &[Link]) -> Vec<Link> {
+        let mut links = links.to_vec();
+
+        links.sort_by_key(|link| link.child);
+
+        links
+    }
+
+    #[test]
+    fn one_record_per_task_with_weighted_links() {
+        let (root, reporter) = new_group();
+
+        let group = root.add_child(Task::group(), 2.5).unwrap();
+        let work = root
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
+        let leaf = group
+            .add_child(
+                Task::work(Completion::Determinate {
+                    completed: 1,
+                    total: 2,
+                }),
+                1.0,
+            )
+            .unwrap();
+
+        let report = reporter.report();
+
+        assert_eq!(report.root, root.id());
+        assert_eq!(report.root().id, root.id());
+
+        let ids: HashSet<_> = report.nodes.keys().copied().collect();
+        let expected: HashSet<_> = [root.id(), group.id(), leaf.id(), work.id()]
+            .into_iter()
+            .collect();
+
+        assert_eq!(ids, expected);
+        assert_eq!(
+            sorted_links(&report.root().links),
+            vec![
+                Link {
+                    child: group.id(),
+                    weight: 2.5,
+                },
+                Link {
+                    child: work.id(),
+                    weight: 1.0,
+                },
+            ]
+        );
+        assert_eq!(
+            report.get(group.id()).unwrap().links,
+            vec![Link {
+                child: leaf.id(),
+                weight: 1.0,
+            }]
+        );
+        assert!(report.get(leaf.id()).unwrap().links.is_empty());
+        assert!(report.get(work.id()).unwrap().links.is_empty());
+        assert_eq!(
+            report.get(leaf.id()).unwrap().kind,
+            TaskKind::Work(Completion::Determinate {
+                completed: 1,
+                total: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn work_root_and_unknown_id() {
+        let (_observer, observer) = HintCounter::new();
+
+        let (_progress, reporter) = Progress::new(
+            Task::work(Completion::Discovering { completed: 3 }),
+            observer,
+        );
+
+        let (foreign, _foreign_reporter) = new_work(Completion::Indeterminate);
+
+        let report = reporter.report();
+        let root = report.root();
+
+        assert_eq!(report.nodes.len(), 1);
+        assert_eq!((root.completed, root.total), (3, 0));
+        assert_eq!(root.fraction, None);
+        assert!(root.links.is_empty());
+        assert_eq!(report.get(foreign.id()), None);
+    }
+}
