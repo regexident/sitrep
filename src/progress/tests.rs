@@ -60,7 +60,7 @@ mod session {
             let progress = self.progress.lock().clone();
 
             if let Some(reporter) = reporter {
-                *self.observed_label.lock() = Some(reporter.report().label);
+                *self.observed_label.lock() = Some(reporter.report().root().label.clone());
             }
 
             if let Some(progress) = progress {
@@ -116,8 +116,8 @@ mod session {
 
         let report = reporter.report();
 
-        assert_eq!(report.label, Some(Cow::Borrowed("done")));
-        assert_eq!(report.progress_id, root_id);
+        assert_eq!(report.root().label, Some(Cow::Borrowed("done")));
+        assert_eq!(report.root, root_id);
     }
 
     #[test]
@@ -155,7 +155,7 @@ mod session {
             reporter.as_ref().unwrap().report()
         };
 
-        assert_eq!(report.state, State::Paused);
+        assert_eq!(report.root().state, State::Paused);
 
         observer.reporter.lock().take();
 
@@ -243,12 +243,14 @@ mod report {
 
         let report = reporter.report();
 
-        assert_eq!(report.progress_id, progress.id());
-        assert_eq!(report.label.unwrap(), "label");
-        assert_eq!(report.completed, 5);
-        assert_eq!(report.total, 10);
-        assert_eq!(report.fraction, Some(0.5));
-        assert_eq!(report.subreports, vec![]);
+        let root = report.root();
+
+        assert_eq!(report.root, progress.id());
+        assert_eq!(root.label.as_deref().unwrap(), "label");
+        assert_eq!(root.completed, 5);
+        assert_eq!(root.total, 10);
+        assert_eq!(root.fraction, Some(0.5));
+        assert_eq!(report.nodes.len(), 1);
     }
 
     #[test]
@@ -272,32 +274,35 @@ mod report {
             })
             .unwrap();
 
-        let parent_report = reporter.report();
+        let report = reporter.report();
+        let parent_report = report.root();
 
-        assert_eq!(parent_report.progress_id, parent.id());
-        assert_eq!(parent_report.label.unwrap(), "parent");
+        assert_eq!(parent_report.id, parent.id());
+        assert_eq!(parent_report.label.as_deref().unwrap(), "parent");
         assert_eq!(parent_report.completed, 1);
         assert_eq!(parent_report.total, 2);
         assert_eq!(parent_report.fraction, Some(0.5));
-        assert_eq!(parent_report.subreports.len(), 1);
+        assert_eq!(parent_report.links.len(), 1);
 
-        let child_report = parent_report.subreports[0].clone();
+        let child_report = report.get(child.id()).expect("expected the child's record");
 
-        assert_eq!(child_report.progress_id, child.id());
-        assert_eq!(child_report.label.unwrap(), "child");
+        assert_eq!(child_report.id, child.id());
+        assert_eq!(child_report.label.as_deref().unwrap(), "child");
         assert_eq!(child_report.completed, 1);
         assert_eq!(child_report.total, 2);
         assert_eq!(child_report.fraction, Some(0.5));
-        assert_eq!(child_report.subreports.len(), 1);
+        assert_eq!(child_report.links.len(), 1);
 
-        let grandchild_report = child_report.subreports[0].clone();
+        let grandchild_report = report
+            .get(grandchild.id())
+            .expect("expected the grandchild's record");
 
-        assert_eq!(grandchild_report.progress_id, grandchild.id());
-        assert_eq!(grandchild_report.label.unwrap(), "grandchild");
+        assert_eq!(grandchild_report.id, grandchild.id());
+        assert_eq!(grandchild_report.label.as_deref().unwrap(), "grandchild");
         assert_eq!(grandchild_report.completed, 1);
         assert_eq!(grandchild_report.total, 2);
         assert_eq!(grandchild_report.fraction, Some(0.5));
-        assert_eq!(grandchild_report.subreports.len(), 0);
+        assert!(grandchild_report.links.is_empty());
     }
 }
 
@@ -353,7 +358,7 @@ mod concurrent {
 
         // Verify that the progress is still in a valid state
         let report = reporter.report();
-        assert_eq!(report.progress_id, progress.id());
+        assert_eq!(report.root, progress.id());
     }
 }
 
@@ -389,6 +394,7 @@ mod typed_updates {
             .unwrap();
 
         let report = reporter.report();
+        let report = report.root();
 
         assert_eq!(report.label, Some(Cow::Borrowed("a")));
         assert_eq!(
@@ -422,7 +428,7 @@ mod typed_updates {
 
         assert_eq!(error, UpdateError::NotWork);
         assert_eq!(error.to_string(), "only work tasks have a completion");
-        assert_eq!(reporter.report().label, Some(Cow::Borrowed("g")));
+        assert_eq!(reporter.report().root().label, Some(Cow::Borrowed("g")));
         assert_eq!(observer.count(), 0);
     }
 
@@ -460,7 +466,7 @@ mod typed_updates {
 
         progress.update(TaskUpdate::new().label(None)).unwrap();
 
-        assert_eq!(reporter.report().label, None);
+        assert_eq!(reporter.report().root().label, None);
         assert_eq!(observer.count(), 1);
     }
 
@@ -474,6 +480,7 @@ mod typed_updates {
         progress.set_completed(4).unwrap();
 
         let report = reporter.report();
+        let report = report.root();
 
         assert_eq!(
             report.kind,
@@ -491,6 +498,7 @@ mod typed_updates {
         progress.set_completed(3).unwrap();
 
         let report = reporter.report();
+        let report = report.root();
 
         assert_eq!(
             report.kind,
@@ -514,6 +522,7 @@ mod typed_updates {
         progress.set_total(0).unwrap();
 
         let report = reporter.report();
+        let report = report.root();
 
         assert_eq!(
             report.kind,
@@ -533,6 +542,7 @@ mod typed_updates {
         progress.set_total(5).unwrap();
 
         let report = reporter.report();
+        let report = report.root();
 
         assert_eq!(
             report.kind,
@@ -559,7 +569,7 @@ mod typed_updates {
         progress.increment_completed_by(5).unwrap();
 
         assert_eq!(
-            reporter.report().kind,
+            reporter.report().root().kind,
             TaskKind::Work(Completion::Determinate {
                 completed: usize::MAX,
                 total: usize::MAX,
@@ -574,13 +584,14 @@ mod typed_updates {
         progress.increment_completed().unwrap();
 
         assert_eq!(
-            reporter.report().kind,
+            reporter.report().root().kind,
             TaskKind::Work(Completion::Discovering { completed: 1 })
         );
 
         progress.set_completion(Completion::Indeterminate).unwrap();
 
         let report = reporter.report();
+        let report = report.root();
 
         assert_eq!(report.kind, TaskKind::Work(Completion::Indeterminate));
         assert_eq!((report.completed, report.total), (0, 0));
@@ -608,6 +619,7 @@ mod typed_updates {
         );
 
         let report = reporter.report();
+        let report = report.root();
 
         assert_eq!(report.kind, TaskKind::Group);
         assert_eq!((report.completed, report.total), (0, 0));
@@ -630,21 +642,22 @@ mod typed_updates {
             })
             .unwrap();
 
-        let root_report = reporter.report();
-        let child_report = root_report.subreports[0].clone();
+        let report = reporter.report();
+        let child_report = report.get(child.id()).expect("expected the child's record");
 
         assert_eq!(child_report.state, State::Running);
-        assert_eq!(root_report.state, State::Running);
+        assert_eq!(report.root().state, State::Running);
 
         child.set_state(State::Finished);
 
-        assert_eq!(reporter.report().state, State::Running);
+        assert_eq!(reporter.report().root().state, State::Running);
 
         child.set_state(State::Running);
 
-        let root_report = reporter.report();
+        let report = reporter.report();
+        let child_report = report.get(child.id()).expect("expected the child's record");
 
-        assert_eq!(root_report.subreports[0].state, State::Running);
+        assert_eq!(child_report.state, State::Running);
     }
 
     #[test]
@@ -660,7 +673,7 @@ mod typed_updates {
 
         assert_eq!(error, GraphError::NotAGroup);
         assert_eq!(error.to_string(), "only group tasks can have children");
-        assert!(work_reporter.report().subreports.is_empty());
+        assert!(work_reporter.report().root().links.is_empty());
 
         let error = work_parent
             .add_child(Task::work(Completion::Indeterminate), 0.0)
@@ -682,7 +695,7 @@ mod typed_updates {
                 error.to_string(),
                 "link weight must be finite and strictly positive"
             );
-            assert!(group_reporter.report().subreports.is_empty());
+            assert!(group_reporter.report().root().links.is_empty());
         }
 
         assert_eq!(observer.count(), 0);
