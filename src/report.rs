@@ -1,6 +1,6 @@
 //! A progress' report.
 
-use std::{borrow::Cow, fmt, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, fmt, sync::Arc};
 
 use crate::{
     progress::Node,
@@ -8,73 +8,96 @@ use crate::{
     ProgressId,
 };
 
-/// A progress' report.
+/// A flat report of a progress tree.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Report {
-    /// The associated progress' identifier.
-    pub progress_id: ProgressId,
-    /// The associated progress' label.
-    pub label: Option<Cow<'static, str>>,
-    /// The associated progress' state.
-    pub state: State,
-    /// The associated progress' kind.
-    pub kind: TaskKind,
-    /// The number of accumulative completed units of work
-    /// (i.e. including sub-reports' completed units).
-    pub completed: usize,
-    /// The number of accumulative total units of work
-    /// (i.e. including sub-reports' total units).
-    pub total: usize,
-    /// The accumulative fraction of completed work, if the total is known.
-    pub fraction: Option<f64>,
-    /// The reports of the associated progress' children.
-    pub subreports: Vec<Report>,
+    /// The identifier of the reported root.
+    pub root: ProgressId,
+    /// The record of every node reachable from the root, keyed by identifier.
+    pub nodes: HashMap<ProgressId, NodeReport>,
 }
 
 impl Report {
-    pub(crate) fn new(
-        progress_id: ProgressId,
-        label: Option<Cow<'static, str>>,
-        state: State,
-        kind: TaskKind,
-        subreports: Vec<(Report, f64)>,
-    ) -> Self {
-        let (completed, total, fraction) = match kind {
-            TaskKind::Work(completion) => {
-                let (completed, total) = completion.counts();
-
-                (completed, total, completion.fraction())
-            }
-            TaskKind::Group => {
-                let mut completed: usize = 0;
-                let mut total: usize = 0;
-
-                for (report, _) in &subreports {
-                    completed = completed.saturating_add(report.completed);
-                    total = total.saturating_add(report.total);
-                }
-
-                let fraction = weighted_mean(
-                    subreports
-                        .iter()
-                        .map(|(report, weight)| (report.fraction, *weight)),
-                );
-
-                (completed, total, fraction)
-            }
-        };
-
-        Self {
-            progress_id,
-            label,
-            state,
-            kind,
-            completed,
-            total,
-            fraction,
-            subreports: subreports.into_iter().map(|(report, _)| report).collect(),
-        }
+    /// Returns the root's record.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the records omit the root, which the reporter never does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (progress, reporter) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
+    ///
+    /// assert_eq!(reporter.report().root().id, progress.id());
+    /// ```
+    #[must_use]
+    pub fn root(&self) -> &NodeReport {
+        self.nodes
+            .get(&self.root)
+            .expect("a report always contains its root record")
     }
+
+    /// Returns the record for `id` when it is reachable from the root.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (group, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    ///
+    /// let child = group
+    ///     .add_child(Task::work(Completion::Indeterminate), 1.0)
+    ///     .unwrap();
+    ///
+    /// assert!(reporter.report().get(child.id()).is_some());
+    /// ```
+    #[must_use]
+    pub fn get(&self, id: ProgressId) -> Option<&NodeReport> {
+        self.nodes.get(&id)
+    }
+}
+
+/// The report of a single node.
+#[derive(Clone, PartialEq, Debug)]
+pub struct NodeReport {
+    /// The node's identifier.
+    pub id: ProgressId,
+    /// The node's label.
+    pub label: Option<Cow<'static, str>>,
+    /// The node's state.
+    pub state: State,
+    /// The node's kind.
+    pub kind: TaskKind,
+    /// The number of accumulative completed units of work
+    /// (i.e. including descendants' completed units).
+    pub completed: usize,
+    /// The number of accumulative total units of work
+    /// (i.e. including descendants' total units).
+    pub total: usize,
+    /// The accumulative fraction of completed work, if the total is known.
+    pub fraction: Option<f64>,
+    /// The weighted edges from the node to its children.
+    pub links: Vec<Link>,
+}
+
+/// A weighted edge from a node to one of its children.
+#[derive(Copy, Clone, PartialEq, Debug)]
+pub struct Link {
+    /// The child's identifier.
+    pub child: ProgressId,
+    /// The edge's weight.
+    pub weight: f64,
 }
 
 /// Computes the weighted mean of the present fractions.
@@ -82,7 +105,7 @@ impl Report {
 /// Weights are divided by the maximum participating weight before summing, so
 /// that summing weights near `f64::MAX` stays finite. A missing fraction does
 /// not participate. Returns `None` when no fraction participates.
-fn weighted_mean(entries: impl Iterator<Item = (Option<f64>, f64)>) -> Option<f64> {
+pub(crate) fn weighted_mean(entries: impl Iterator<Item = (Option<f64>, f64)>) -> Option<f64> {
     let participating: Vec<(f64, f64)> = entries
         .filter_map(|(fraction, weight)| fraction.map(|fraction| (fraction, weight)))
         .collect();
@@ -140,7 +163,7 @@ impl Reporter {
     ///
     /// progress.set_label(Some("loading".into()));
     ///
-    /// assert_eq!(reporter.report().label.as_deref(), Some("loading"));
+    /// assert_eq!(reporter.report().root().label.as_deref(), Some("loading"));
     /// ```
     #[must_use]
     pub fn report(&self) -> Report {
