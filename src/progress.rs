@@ -14,7 +14,7 @@ use parking_lot::RwLock;
 use crate::{
     error::{GraphError, UpdateError},
     observer::Observer,
-    report::{Report, Reporter},
+    report::{weighted_mean, Link, NodeReport, Report, Reporter},
     session::Session,
     task::{Completion, State, Task, TaskKind, TaskUpdate},
 };
@@ -80,18 +80,37 @@ impl Node {
     }
 
     pub(crate) fn report(&self) -> Report {
+        let mut nodes = HashMap::new();
+        let root = self.report_into(&mut nodes);
+
+        Report { root, nodes }
+    }
+
+    /// Records this node and its descendants in `nodes` and returns this node's ID.
+    fn report_into(&self, nodes: &mut HashMap<ProgressId, NodeReport>) -> ProgressId {
         let children: Vec<_> = self
             .relationships
             .read()
             .children
-            .values()
-            .map(|(node, weight)| (Arc::clone(node), *weight))
+            .iter()
+            .map(|(id, (node, weight))| (*id, Arc::clone(node), *weight))
             .collect();
 
-        let subreports = children
-            .into_iter()
-            .map(|(node, weight)| (node.report(), weight))
-            .collect();
+        let mut completed: usize = 0;
+        let mut total: usize = 0;
+        let mut fractions = Vec::with_capacity(children.len());
+        let mut links = Vec::with_capacity(children.len());
+
+        for (id, node, weight) in children {
+            node.report_into(nodes);
+
+            let child = &nodes[&id];
+
+            completed = completed.saturating_add(child.completed);
+            total = total.saturating_add(child.total);
+            fractions.push((child.fraction, weight));
+            links.push(Link { child: id, weight });
+        }
 
         let (label, state, kind) = {
             let state = self.state.read();
@@ -99,7 +118,30 @@ impl Node {
             (state.task.label.clone(), state.task.state, state.task.kind)
         };
 
-        Report::new(self.id, label, state, kind, subreports)
+        let (completed, total, fraction) = match kind {
+            TaskKind::Work(completion) => {
+                let (completed, total) = completion.counts();
+
+                (completed, total, completion.fraction())
+            }
+            TaskKind::Group => (completed, total, weighted_mean(fractions.into_iter())),
+        };
+
+        nodes.insert(
+            self.id,
+            NodeReport {
+                id: self.id,
+                label,
+                state,
+                kind,
+                completed,
+                total,
+                fraction,
+                links,
+            },
+        );
+
+        self.id
     }
 }
 
@@ -133,7 +175,7 @@ impl Progress {
     ///
     /// progress.set_label(Some("loading".into()));
     ///
-    /// assert_eq!(reporter.report().label.as_deref(), Some("loading"));
+    /// assert_eq!(reporter.report().root().label.as_deref(), Some("loading"));
     /// ```
     pub fn new(task: Task, observer: Arc<dyn Observer>) -> (Self, Reporter) {
         let session = Session::new(observer);
@@ -174,7 +216,7 @@ impl Progress {
     ///     )
     ///     .unwrap();
     ///
-    /// assert_eq!(child.id(), reporter.report().subreports[0].progress_id);
+    /// assert_eq!(child.id(), reporter.report().root().links[0].child);
     /// ```
     pub fn add_child(&self, task: Task, weight: f64) -> Result<Self, GraphError> {
         let kind = self.node.state.read().task.kind;
@@ -249,9 +291,9 @@ impl Progress {
     ///
     /// let report = reporter.report();
     ///
-    /// assert_eq!(report.label.as_deref(), Some("loading"));
-    /// assert_eq!(report.fraction, Some(0.25));
-    /// assert_eq!(report.state, State::Paused);
+    /// assert_eq!(report.root().label.as_deref(), Some("loading"));
+    /// assert_eq!(report.root().fraction, Some(0.25));
+    /// assert_eq!(report.root().state, State::Paused);
     /// ```
     pub fn update(&self, update: TaskUpdate) -> Result<(), UpdateError> {
         let changed = {
@@ -285,7 +327,7 @@ impl Progress {
     ///
     /// progress.set_label(Some("loading".into()));
     ///
-    /// assert_eq!(reporter.report().label.as_deref(), Some("loading"));
+    /// assert_eq!(reporter.report().root().label.as_deref(), Some("loading"));
     /// ```
     pub fn set_label(&self, label: impl Into<Option<Cow<'static, str>>>) {
         let label = label.into();
@@ -356,7 +398,7 @@ impl Progress {
     ///
     /// progress.set_completed(2).unwrap();
     ///
-    /// assert_eq!(reporter.report().completed, 2);
+    /// assert_eq!(reporter.report().root().completed, 2);
     /// ```
     pub fn set_completed(&self, completed: usize) -> Result<(), UpdateError> {
         self.change_completion(|completion| completion.with_completed(completed))
@@ -383,7 +425,7 @@ impl Progress {
     ///
     /// progress.set_total(4).unwrap();
     ///
-    /// assert_eq!(reporter.report().total, 4);
+    /// assert_eq!(reporter.report().root().total, 4);
     /// ```
     pub fn set_total(&self, total: usize) -> Result<(), UpdateError> {
         self.change_completion(|completion| completion.with_total(total))
@@ -412,7 +454,7 @@ impl Progress {
     ///
     /// progress.increment_completed().unwrap();
     ///
-    /// assert_eq!(reporter.report().completed, 1);
+    /// assert_eq!(reporter.report().root().completed, 1);
     /// ```
     pub fn increment_completed(&self) -> Result<(), UpdateError> {
         self.change_completion(|completion| completion.incremented_by(1))
@@ -442,7 +484,7 @@ impl Progress {
     ///
     /// progress.increment_completed_by(5).unwrap();
     ///
-    /// assert_eq!(reporter.report().completed, 5);
+    /// assert_eq!(reporter.report().root().completed, 5);
     /// ```
     pub fn increment_completed_by(&self, increment: usize) -> Result<(), UpdateError> {
         self.change_completion(|completion| completion.incremented_by(increment))
@@ -464,7 +506,7 @@ impl Progress {
     ///
     /// progress.set_state(State::Paused);
     ///
-    /// assert_eq!(reporter.report().state, State::Paused);
+    /// assert_eq!(reporter.report().root().state, State::Paused);
     /// ```
     pub fn set_state(&self, state: State) {
         let changed = {

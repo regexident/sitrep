@@ -16,7 +16,7 @@ pub use self::{
     error::{GraphError, UpdateError},
     observer::{NopObserver, Observer, StdMpscObserver},
     progress::{Progress, ProgressId},
-    report::{Report, Reporter},
+    report::{Link, NodeReport, Report, Reporter},
     task::{Completion, State, Task, TaskKind, TaskUpdate},
 };
 
