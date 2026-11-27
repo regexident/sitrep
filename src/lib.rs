@@ -7,6 +7,7 @@ mod observer;
 mod progress;
 mod report;
 mod session;
+mod sync_point;
 mod task;
 
 #[cfg(test)]
