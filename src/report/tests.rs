@@ -1,4 +1,4 @@
-use crate::{test_support::HintCounter, Completion, Progress, Reporter, Task, TaskKind};
+use crate::{test_support::HintCounter, Completion, Link, Progress, Reporter, Task, TaskKind};
 
 fn new_work(completion: Completion) -> (Progress, Reporter) {
     let (_observer, observer) = HintCounter::new();
@@ -33,8 +33,8 @@ mod aggregation {
 
         let report = reporter.report();
 
-        assert_eq!((report.completed, report.total), (15, 10));
-        assert_fraction(report.fraction, 1.0);
+        assert_eq!((report.root().completed, report.root().total), (15, 10));
+        assert_fraction(report.root().fraction, 1.0);
     }
 
     #[test]
@@ -77,13 +77,7 @@ mod aggregation {
 
         let report = reporter.report();
 
-        let find = |id| {
-            report
-                .subreports
-                .iter()
-                .find(|subreport| subreport.progress_id == id)
-                .expect("expected a subreport")
-        };
+        let find = |id| report.get(id).expect("expected a record");
 
         let zero_completed_report = find(zero_completed.id());
 
@@ -117,8 +111,8 @@ mod aggregation {
         );
         assert_eq!(indeterminate_report.fraction, None);
 
-        assert_eq!((report.completed, report.total), (8, 4));
-        assert_fraction(report.fraction, 0.25);
+        assert_eq!((report.root().completed, report.root().total), (8, 4));
+        assert_fraction(report.root().fraction, 0.25);
     }
 
     #[test]
@@ -127,9 +121,9 @@ mod aggregation {
 
         let report = reporter.report();
 
-        assert_eq!((report.completed, report.total), (0, 0));
-        assert_eq!(report.fraction, None);
-        assert_eq!(report.kind, TaskKind::Group);
+        assert_eq!((report.root().completed, report.root().total), (0, 0));
+        assert_eq!(report.root().fraction, None);
+        assert_eq!(report.root().kind, TaskKind::Group);
     }
 
     #[test]
@@ -159,16 +153,14 @@ mod aggregation {
         let report = reporter.report();
 
         let group_report = report
-            .subreports
-            .iter()
-            .find(|subreport| subreport.progress_id == group.id())
-            .expect("expected the child group's report");
+            .get(group.id())
+            .expect("expected the child group's record");
 
         assert_eq!((group_report.completed, group_report.total), (1, 4));
         assert_fraction(group_report.fraction, 0.25);
 
-        assert_eq!((report.completed, report.total), (4, 8));
-        assert_fraction(report.fraction, 0.625);
+        assert_eq!((report.root().completed, report.root().total), (4, 8));
+        assert_fraction(report.root().fraction, 0.625);
     }
 
     #[test]
@@ -194,7 +186,7 @@ mod aggregation {
             )
             .unwrap();
 
-        assert_fraction(reporter.report().fraction, 0.5);
+        assert_fraction(reporter.report().root().fraction, 0.5);
     }
 
     #[test]
@@ -222,7 +214,11 @@ mod aggregation {
 
         let report = reporter.report();
 
-        assert_eq!((report.completed, report.total), (usize::MAX, usize::MAX));
-        assert_fraction(report.fraction, 1.0);
+        assert_eq!(
+            (report.root().completed, report.root().total),
+            (usize::MAX, usize::MAX)
+        );
+        assert_fraction(report.root().fraction, 1.0);
     }
 }
+

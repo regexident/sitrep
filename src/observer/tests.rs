@@ -52,5 +52,5 @@ fn dropped_receiver_does_not_affect_mutations() {
 
     let report = reporter.report();
 
-    assert_eq!(report.label, Some(Cow::Borrowed("kept")));
+    assert_eq!(report.root().label, Some(Cow::Borrowed("kept")));
 }

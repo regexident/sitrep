@@ -32,8 +32,8 @@ fn main() {
 
             println!(
                 "Progress updated: {fraction}% {label}",
-                fraction = 100.0 * report.fraction.unwrap_or(0.0),
-                label = report.label.map_or(String::new(), |cow| (*cow).to_owned())
+                fraction = 100.0 * report.root().fraction.unwrap_or(0.0),
+                label = report.root().label.as_deref().unwrap_or("")
             );
         }
     });
