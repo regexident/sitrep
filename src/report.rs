@@ -1,9 +1,15 @@
 //! A progress' report.
 
-use std::{borrow::Cow, collections::HashMap, fmt, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    fmt,
+    sync::Arc,
+};
 
 use crate::{
-    progress::Node,
+    graph::{Graph, Node, Topology},
+    sync_point::{self, SyncPoint},
     task::{State, TaskKind},
     ProgressId,
 };
@@ -134,17 +140,17 @@ pub(crate) fn weighted_mean(entries: impl Iterator<Item = (Option<f64>, f64)>) -
 
 /// Generates reports for a progress tree.
 ///
-/// A reporter owns readable node data but not the writer session, so it stays
-/// usable after the last progress handle drops.
+/// A reporter shares the session's graph but owns no writer handle, so it
+/// stays usable after the last progress handle drops.
 #[derive(Clone)]
 pub struct Reporter {
-    /// The root node reported on.
-    root: Arc<Node>,
+    /// The graph reported on.
+    graph: Arc<Graph>,
 }
 
 impl Reporter {
-    pub(crate) fn new(root: Arc<Node>) -> Self {
-        Self { root }
+    pub(crate) fn new(graph: Arc<Graph>) -> Self {
+        Self { graph }
     }
 
     /// Generates the full report for the progress tree.
@@ -167,7 +173,59 @@ impl Reporter {
     /// ```
     #[must_use]
     pub fn report(&self) -> Report {
-        self.root.report()
+        let root = self.graph.root();
+        let captured = self.graph.read(|topology| capture(topology, root));
+
+        let mut nodes: HashMap<ProgressId, NodeReport> = HashMap::with_capacity(captured.len());
+
+        for captured in captured {
+            let id = captured.node.id();
+
+            sync_point::hit(SyncPoint::BeforeSample(id));
+
+            let task = captured.node.sample();
+
+            let mut completed: usize = 0;
+            let mut total: usize = 0;
+            let mut fractions = Vec::with_capacity(captured.links.len());
+            let mut links = Vec::with_capacity(captured.links.len());
+
+            for (child, weight) in captured.links {
+                let record = nodes
+                    .get(&child)
+                    .expect("a captured child is recorded before its parent");
+
+                completed = completed.saturating_add(record.completed);
+                total = total.saturating_add(record.total);
+                fractions.push((record.fraction, weight));
+                links.push(Link { child, weight });
+            }
+
+            let (completed, total, fraction) = match task.kind {
+                TaskKind::Work(completion) => {
+                    let (completed, total) = completion.counts();
+
+                    (completed, total, completion.fraction())
+                }
+                TaskKind::Group => (completed, total, weighted_mean(fractions.into_iter())),
+            };
+
+            nodes.insert(
+                id,
+                NodeReport {
+                    id,
+                    label: task.label,
+                    state: task.state,
+                    kind: task.kind,
+                    completed,
+                    total,
+                    fraction,
+                    links,
+                },
+            );
+        }
+
+        Report { root, nodes }
     }
 }
 
@@ -175,9 +233,59 @@ impl fmt::Debug for Reporter {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Reporter")
-            .field("root", &self.root.id())
+            .field("root", &self.graph.root())
             .finish()
     }
+}
+
+/// A node and its outgoing links captured under one topology read.
+struct Captured {
+    /// The captured node.
+    node: Arc<Node>,
+    /// The node's captured children and edge weights.
+    links: Vec<(ProgressId, f64)>,
+}
+
+/// Captures the root-reachable nodes of `topology` once, in post-order.
+fn capture(topology: &Topology, root: ProgressId) -> Vec<Captured> {
+    let mut order = Vec::new();
+    let mut visited = HashSet::new();
+    let mut stack = vec![(root, false)];
+
+    while let Some((id, expanded)) = stack.pop() {
+        if expanded {
+            order.push(id);
+
+            continue;
+        }
+
+        if !visited.insert(id) {
+            continue;
+        }
+
+        stack.push((id, true));
+
+        if let Some(entry) = topology.entries.get(&id) {
+            for (child, _) in entry.children.iter().rev() {
+                stack.push((*child, false));
+            }
+        }
+    }
+
+    order
+        .into_iter()
+        .map(|id| {
+            let entry = topology
+                .entries
+                .get(&id)
+                .expect("every captured node has a topology entry");
+
+            Captured {
+                node: Arc::clone(&entry.node),
+                links: entry.children.clone(),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
