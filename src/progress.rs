@@ -2,19 +2,17 @@
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
 };
 
-use parking_lot::RwLock;
-
 use crate::{
     error::{GraphError, UpdateError},
+    graph::{Graph, Node},
     observer::Observer,
-    report::{weighted_mean, Link, NodeReport, Report, Reporter},
+    report::Reporter,
     session::Session,
     task::{Completion, State, Task, TaskKind, TaskUpdate},
 };
@@ -36,115 +34,6 @@ impl ProgressId {
     }
 }
 
-/// The state of a node.
-pub(crate) struct NodeState {
-    /// An associated task.
-    task: Task,
-}
-
-/// The relationships of a node.
-pub(crate) struct Relationships {
-    /// The node's child nodes and the weights of the edges to them.
-    children: HashMap<ProgressId, (Arc<Node>, f64)>,
-}
-
-/// A node in a progress tree.
-pub(crate) struct Node {
-    /// The node's unique identifier.
-    id: ProgressId,
-    /// The node's relationships.
-    relationships: RwLock<Relationships>,
-    /// The node's state.
-    state: RwLock<NodeState>,
-}
-
-impl Node {
-    fn new(task: Task) -> Arc<Self> {
-        let id = ProgressId::new_unique();
-
-        let relationships = RwLock::new(Relationships {
-            children: HashMap::new(),
-        });
-
-        let state = RwLock::new(NodeState { task });
-
-        Arc::new(Self {
-            id,
-            relationships,
-            state,
-        })
-    }
-
-    pub(crate) fn id(&self) -> ProgressId {
-        self.id
-    }
-
-    pub(crate) fn report(&self) -> Report {
-        let mut nodes = HashMap::new();
-        let root = self.report_into(&mut nodes);
-
-        Report { root, nodes }
-    }
-
-    /// Records this node and its descendants in `nodes` and returns this node's ID.
-    fn report_into(&self, nodes: &mut HashMap<ProgressId, NodeReport>) -> ProgressId {
-        let children: Vec<_> = self
-            .relationships
-            .read()
-            .children
-            .iter()
-            .map(|(id, (node, weight))| (*id, Arc::clone(node), *weight))
-            .collect();
-
-        let mut completed: usize = 0;
-        let mut total: usize = 0;
-        let mut fractions = Vec::with_capacity(children.len());
-        let mut links = Vec::with_capacity(children.len());
-
-        for (id, node, weight) in children {
-            node.report_into(nodes);
-
-            let child = &nodes[&id];
-
-            completed = completed.saturating_add(child.completed);
-            total = total.saturating_add(child.total);
-            fractions.push((child.fraction, weight));
-            links.push(Link { child: id, weight });
-        }
-
-        let (label, state, kind) = {
-            let state = self.state.read();
-
-            (state.task.label.clone(), state.task.state, state.task.kind)
-        };
-
-        let (completed, total, fraction) = match kind {
-            TaskKind::Work(completion) => {
-                let (completed, total) = completion.counts();
-
-                (completed, total, completion.fraction())
-            }
-            TaskKind::Group => (completed, total, weighted_mean(fractions.into_iter())),
-        };
-
-        nodes.insert(
-            self.id,
-            NodeReport {
-                id: self.id,
-                label,
-                state,
-                kind,
-                completed,
-                total,
-                fraction,
-                links,
-            },
-        );
-
-        self.id
-    }
-}
-
 /// A progress handle.
 ///
 /// Cloning a handle registers another writer in the progress' session. The
@@ -152,6 +41,8 @@ impl Node {
 pub struct Progress {
     /// The node written through this handle.
     node: Arc<Node>,
+    /// The graph shared by every handle in the session.
+    graph: Arc<Graph>,
     /// The session shared by every handle in the tree.
     session: Arc<Session>,
 }
@@ -179,10 +70,14 @@ impl Progress {
     /// ```
     pub fn new(task: Task, observer: Arc<dyn Observer>) -> (Self, Reporter) {
         let session = Session::new(observer);
-        let node = Node::new(task);
-        let reporter = Reporter::new(Arc::clone(&node));
+        let (graph, node) = Graph::new(task);
+        let reporter = Reporter::new(Arc::clone(&graph));
 
-        let progress = Self { node, session };
+        let progress = Self {
+            node,
+            graph,
+            session,
+        };
 
         (progress, reporter)
     }
@@ -219,9 +114,7 @@ impl Progress {
     /// assert_eq!(child.id(), reporter.report().root().links[0].child);
     /// ```
     pub fn add_child(&self, task: Task, weight: f64) -> Result<Self, GraphError> {
-        let kind = self.node.state.read().task.kind;
-
-        if kind != TaskKind::Group {
+        if !self.node.is_group() {
             return Err(GraphError::NotAGroup);
         }
 
@@ -233,15 +126,10 @@ impl Progress {
         session.acquire_writer();
 
         let child = Self {
-            node: Node::new(task),
+            node: self.graph.add_child(self.node.id(), task, weight),
+            graph: Arc::clone(&self.graph),
             session,
         };
-
-        self.node
-            .relationships
-            .write()
-            .children
-            .insert(child.id(), (Arc::clone(&child.node), weight));
 
         child.session.notify();
 
@@ -250,7 +138,7 @@ impl Progress {
 
     /// Returns the associated unique ID.
     pub fn id(&self) -> ProgressId {
-        self.node.id
+        self.node.id()
     }
 
     /// Applies `update` to the task and notifies the observer when a value changes.
@@ -296,11 +184,7 @@ impl Progress {
     /// assert_eq!(report.root().state, State::Paused);
     /// ```
     pub fn update(&self, update: TaskUpdate) -> Result<(), UpdateError> {
-        let changed = {
-            let mut state = self.node.state.write();
-
-            state.task.apply(update)?
-        };
+        let changed = self.node.edit(|data| data.task.apply(update))?;
 
         if changed {
             self.session.notify();
@@ -332,15 +216,13 @@ impl Progress {
     pub fn set_label(&self, label: impl Into<Option<Cow<'static, str>>>) {
         let label = label.into();
 
-        let changed = {
-            let mut state = self.node.state.write();
+        let changed = self.node.edit(|data| {
+            let changed = data.task.label != label;
 
-            let changed = state.task.label != label;
-
-            state.task.label = label;
+            data.task.label = label;
 
             changed
-        };
+        });
 
         if changed {
             self.session.notify();
@@ -509,15 +391,13 @@ impl Progress {
     /// assert_eq!(reporter.report().root().state, State::Paused);
     /// ```
     pub fn set_state(&self, state: State) {
-        let changed = {
-            let mut node_state = self.node.state.write();
+        let changed = self.node.edit(|data| {
+            let changed = data.task.state != state;
 
-            let changed = node_state.task.state != state;
-
-            node_state.task.state = state;
+            data.task.state = state;
 
             changed
-        };
+        });
 
         if changed {
             self.session.notify();
@@ -528,10 +408,8 @@ impl Progress {
         &self,
         change: impl FnOnce(Completion) -> Completion,
     ) -> Result<(), UpdateError> {
-        let changed = {
-            let mut state = self.node.state.write();
-
-            let completion = match state.task.kind {
+        let changed = self.node.edit(|data| {
+            let completion = match data.task.kind {
                 TaskKind::Work(completion) => completion,
                 TaskKind::Group => return Err(UpdateError::NotWork),
             };
@@ -539,10 +417,10 @@ impl Progress {
             let next = change(completion);
             let changed = next != completion;
 
-            state.task.kind = TaskKind::Work(next);
+            data.task.kind = TaskKind::Work(next);
 
-            changed
-        };
+            Ok(changed)
+        })?;
 
         if changed {
             self.session.notify();
@@ -558,6 +436,7 @@ impl Clone for Progress {
 
         Self {
             node: Arc::clone(&self.node),
+            graph: Arc::clone(&self.graph),
             session: Arc::clone(&self.session),
         }
     }
@@ -573,7 +452,7 @@ impl std::fmt::Debug for Progress {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Progress")
-            .field("id", &self.node.id)
+            .field("id", &self.node.id())
             .finish()
     }
 }
