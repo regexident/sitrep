@@ -105,3 +105,36 @@ fn late_reader_replaces_view_from_one_report() {
     }
 }
 
+#[derive(Default)]
+struct PanicOnce {
+    fired: AtomicBool,
+}
+
+impl Observer for PanicOnce {
+    fn notify(&self) {
+        if !self.fired.swap(true, Ordering::SeqCst) {
+            panic!("observer");
+        }
+    }
+}
+
+#[test]
+fn observer_panic_leaves_mutation_committed() {
+    let (root, reporter, _requester) = Progress::new(
+        Task::work(Completion::Indeterminate),
+        Arc::new(PanicOnce::default()),
+    );
+
+    let panic = catch_unwind(AssertUnwindSafe(|| root.set_label(Some("a".into()))))
+        .expect_err("the observer panic propagates");
+    let message = panic
+        .downcast_ref::<&str>()
+        .expect("the panic payload is a string");
+
+    assert_eq!(*message, "observer");
+    assert_eq!(reporter.report().root().label.as_deref(), Some("a"));
+
+    root.set_label(Some("b".into()));
+
+    assert_eq!(reporter.report().root().label.as_deref(), Some("b"));
+}
