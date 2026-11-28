@@ -32,12 +32,18 @@ Please make sure to add your changes to the appropriate categories:
 - Added `Report::nodes`, `Report::root()` and `Report::get()`, exposing a report's flat records keyed by `ProgressId`.
 - Added `Progress::link(&Progress, weight)` for linking an existing task under an additional group in the same session, enabling shared tasks. Invalid parents, weights, sessions, self-links, root links, duplicate links and cycles are rejected with the new `GraphError` variants `ForeignNode`, `SelfLink`, `RootLink`, `DuplicateLink` & `Cycle`. Rejected calls change nothing and send no hint.
 - Added `Progress::set_link_weight(child, weight)` for reweighting an existing link; `GraphError::UnknownNode` and `GraphError::MissingLink` report invalid targets, and an unchanged weight sends no hint.
+- Added `Progress::unlink(child)` for removing a group's link to a child. A task left with no incoming link and no live handle is removed along with any descendants the removal no longer retains, while a task kept alive by a handle can be linked again by the same `ProgressId`. `GraphError::NotAGroup` and `GraphError::UnknownNode` report invalid calls, and an absent link is a no-op.
+- Added `ActionId`, `ActionKind` (`Cancel`, `Pause`, `Resume` & `Custom { key, label }`) and `ActionDescriptor` for advertising actions on tasks.
+- Added `Progress::register_action(kind, handler)` and `Progress::remove_action(id)` for registering action handlers; registering a kind that the task already advertises replaces the earlier registration.
+- Added the `NodeReport::actions` field, exposing the actions a task advertises.
+- Added `ActionRequester`, returned by `Progress::new()`, with `request(task, action)` for dispatching a registered action.
+- Added `RequestError` (`SessionClosed`, `TaskUnavailable` & `ActionUnavailable`) for rejected action requests.
 
 ### Changed
 
 - Replaced `Observer::observe(&self, Event)` with payload-free `Observer::notify(&self)`. A notification only signals that a fresh report may differ from one obtained earlier.
 - Turned `Reporter` from a trait into a concrete, cloneable struct that remains usable after the last `Progress` handle drops.
-- Changed return type of `Progress::new()` from `(Arc<Progress>, Weak<impl Reporter>)` to `(Progress, Reporter)`.
+- Changed return type of `Progress::new()` from `(Arc<Progress>, Weak<impl Reporter>)` to `(Progress, Reporter, ActionRequester)`.
 - Replaced `Progress::new_with_parent()` with `Progress::add_child()`, which requires a group task as parent and a finite, strictly positive weight. Rejected additions change nothing and send no hint.
 - Changed `Progress` setters and `update()` to take `&self` instead of `&Arc<Self>`.
 - Changed `Progress::update()` to take a `TaskUpdate` instead of a closure and to return `Result<(), UpdateError>`. Rejected updates leave the task unchanged.
@@ -51,6 +57,8 @@ Please make sure to add your changes to the appropriate categories:
 - Changed `Reporter::report()` to capture the node topology once, so children added while a report is built appear only in the next report.
 - Changed report sampling to read each task under a single lock, so a batched edit is either fully included in a record or fully excluded.
 - Changed reports to support shared tasks: each task is sampled once per report and appears once in `Report::nodes`, while every parent aggregates it through its own `Link` weight.
+- Changed action requests to run their handler synchronously on the calling thread after every library lock is released, so handlers may re-enter the library; dispatch never changes task state and never sends a hint.
+- Changed action lifetimes: handlers are released when their task leaves the graph or when the last `Progress` handle drops.
 
 ### Deprecated
 
