@@ -103,7 +103,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (group, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let (group, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
     ///
     /// let child = group
     ///     .add_child(
@@ -163,7 +163,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (root, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let (root, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
     /// let left = root.add_child(Task::group(), 1.0).unwrap();
     /// let right = root.add_child(Task::group(), 1.0).unwrap();
     /// let work = left
@@ -226,7 +226,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (group, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let (group, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
     /// let child = group
     ///     .add_child(Task::work(Completion::Indeterminate), 1.0)
     ///     .unwrap();
@@ -274,7 +274,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (root, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let (root, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
     ///
     /// let child = root
     ///     .add_child(Task::work(Completion::Indeterminate), 1.0)
@@ -330,7 +330,7 @@ impl Progress {
     /// let cancelled = Arc::new(AtomicBool::new(false));
     /// let flag = Arc::clone(&cancelled);
     ///
-    /// let (progress, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let (progress, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
     ///
     /// let id = progress.register_action(ActionKind::Cancel, move || {
     ///     flag.store(true, Ordering::SeqCst);
@@ -407,7 +407,7 @@ impl Progress {
     ///
     /// use sitrep::{ActionKind, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let (progress, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
     /// let id = progress.register_action(ActionKind::Pause, || {});
     ///
     /// progress.remove_action(id);
@@ -461,7 +461,7 @@ impl Progress {
     ///     Completion, NopObserver, Progress, State, Task, TaskUpdate,
     /// };
     ///
-    /// let (progress, reporter) = Progress::new(
+    /// let (progress, reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Indeterminate),
     ///     Arc::new(NopObserver),
     /// );
@@ -505,7 +505,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(
+    /// let (progress, reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Indeterminate),
     ///     Arc::new(NopObserver),
     /// );
@@ -544,7 +544,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, _reporter) = Progress::new(
+    /// let (progress, _reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Indeterminate),
     ///     Arc::new(NopObserver),
     /// );
@@ -574,7 +574,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(
+    /// let (progress, reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Discovering { completed: 1 }),
     ///     Arc::new(NopObserver),
     /// );
@@ -601,7 +601,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(
+    /// let (progress, reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Indeterminate),
     ///     Arc::new(NopObserver),
     /// );
@@ -630,7 +630,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(
+    /// let (progress, reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Indeterminate),
     ///     Arc::new(NopObserver),
     /// );
@@ -660,7 +660,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(
+    /// let (progress, reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Indeterminate),
     ///     Arc::new(NopObserver),
     /// );
@@ -682,7 +682,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, State, Task};
     ///
-    /// let (progress, reporter) = Progress::new(
+    /// let (progress, reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Indeterminate),
     ///     Arc::new(NopObserver),
     /// );

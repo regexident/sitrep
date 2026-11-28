@@ -6,7 +6,7 @@ fn main() {
     let (observer, receiver) = StdMpscObserver::channel();
     let observer = Arc::new(observer);
 
-    let (parent, reporter) = Progress::new(Task::group(), observer);
+    let (parent, reporter, _requester) = Progress::new(Task::group(), observer);
 
     // The sending end of the progress report:
     let worker_handle = thread::spawn(move || {

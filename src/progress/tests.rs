@@ -77,7 +77,7 @@ mod session {
     fn observer_released_when_last_writer_drops() {
         let (observer, receiver) = StdMpscObserver::channel();
 
-        let (root, _reporter) = Progress::new(Task::group(), Arc::new(observer));
+        let (root, _reporter, _requester) = Progress::new(Task::group(), Arc::new(observer));
 
         let child = root
             .add_child(Task::work(Completion::Indeterminate), 1.0)
@@ -106,7 +106,7 @@ mod session {
 
     #[test]
     fn reporter_outlives_writers() {
-        let (progress, reporter) =
+        let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), Arc::new(NopObserver));
         let root_id = progress.id();
 
@@ -124,7 +124,7 @@ mod session {
     fn observer_reentry_sees_committed_data() {
         let observer = Arc::new(ReentryObserver::default());
 
-        let (progress, reporter) = Progress::new(
+        let (progress, reporter, _requester) = Progress::new(
             Task::work(Completion::Indeterminate),
             Arc::clone(&observer) as Arc<dyn Observer>,
         );
@@ -172,7 +172,7 @@ mod update {
     fn stand_alone() {
         let (observer, erased_observer) = HintCounter::new();
 
-        let (progress, _reporter) =
+        let (progress, _reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         progress.set_label(Some("a".into()));
@@ -184,7 +184,7 @@ mod update {
     fn hierarchy() {
         let (observer, erased_observer) = HintCounter::new();
 
-        let (parent, _reporter) = Progress::new(Task::group(), erased_observer);
+        let (parent, _reporter, _requester) = Progress::new(Task::group(), erased_observer);
 
         assert_eq!(observer.count(), 0);
 
@@ -211,7 +211,7 @@ mod debug {
 
     #[test]
     fn fmt() {
-        let (progress, _reporter) =
+        let (progress, _reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), Arc::new(NopObserver));
 
         let id = progress.id();
@@ -229,7 +229,7 @@ mod report {
     fn stand_alone() {
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) =
+        let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         progress
@@ -257,7 +257,7 @@ mod report {
     fn hierarchy() {
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (parent, reporter) = Progress::new(Task::group(), erased_observer);
+        let (parent, reporter, _requester) = Progress::new(Task::group(), erased_observer);
         let child = parent.add_child(Task::group(), 1.0).unwrap();
         let grandchild = child
             .add_child(Task::work(Completion::Indeterminate), 1.0)
@@ -336,7 +336,7 @@ mod concurrent {
     fn concurrent_updates() {
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) =
+        let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         // Spawn multiple threads that update the progress concurrently
@@ -378,7 +378,7 @@ mod typed_updates {
     fn update_applies_all_fields_with_one_hint() {
         let (observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) =
+        let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         progress
@@ -414,7 +414,8 @@ mod typed_updates {
     fn completion_batch_on_group_is_rejected_whole() {
         let (observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) = Progress::new(Task::group().label("g"), erased_observer);
+        let (progress, reporter, _requester) =
+            Progress::new(Task::group().label("g"), erased_observer);
 
         let error =
             progress
@@ -436,7 +437,7 @@ mod typed_updates {
     fn unchanged_updates_send_no_hint() {
         let (observer, erased_observer) = HintCounter::new();
 
-        let (progress, _reporter) = Progress::new(
+        let (progress, _reporter, _requester) = Progress::new(
             Task::work(Completion::Indeterminate).label("a"),
             erased_observer,
         );
@@ -459,7 +460,7 @@ mod typed_updates {
     fn label_none_clears_label() {
         let (observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) = Progress::new(
+        let (progress, reporter, _requester) = Progress::new(
             Task::work(Completion::Indeterminate).label("a"),
             erased_observer,
         );
@@ -474,7 +475,7 @@ mod typed_updates {
     fn set_completed_promotes_and_preserves_total() {
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) =
+        let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         progress.set_completed(4).unwrap();
@@ -514,7 +515,7 @@ mod typed_updates {
     fn set_total_makes_determinate() {
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) = Progress::new(
+        let (progress, reporter, _requester) = Progress::new(
             Task::work(Completion::Discovering { completed: 4 }),
             erased_observer,
         );
@@ -536,7 +537,7 @@ mod typed_updates {
 
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) =
+        let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         progress.set_total(5).unwrap();
@@ -558,7 +559,7 @@ mod typed_updates {
     fn increments_saturate_and_promote() {
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) = Progress::new(
+        let (progress, reporter, _requester) = Progress::new(
             Task::work(Completion::Determinate {
                 completed: usize::MAX - 1,
                 total: usize::MAX,
@@ -578,7 +579,7 @@ mod typed_updates {
 
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) =
+        let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         progress.increment_completed().unwrap();
@@ -601,7 +602,7 @@ mod typed_updates {
     fn completion_setters_reject_group() {
         let (observer, erased_observer) = HintCounter::new();
 
-        let (progress, reporter) = Progress::new(Task::group(), erased_observer);
+        let (progress, reporter, _requester) = Progress::new(Task::group(), erased_observer);
 
         assert_eq!(
             progress.set_completion(Completion::Determinate {
@@ -630,7 +631,7 @@ mod typed_updates {
     fn state_is_not_inferred() {
         let (_observer, erased_observer) = HintCounter::new();
 
-        let (root, reporter) = Progress::new(Task::group(), erased_observer);
+        let (root, reporter, _requester) = Progress::new(Task::group(), erased_observer);
         let child = root
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
@@ -664,7 +665,7 @@ mod typed_updates {
     fn add_child_rejects_work_parent_and_invalid_weight() {
         let (observer, erased_observer) = HintCounter::new();
 
-        let (work_parent, work_reporter) =
+        let (work_parent, work_reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         let error = work_parent
@@ -683,7 +684,7 @@ mod typed_updates {
 
         let (group_observer, erased_observer) = HintCounter::new();
 
-        let (group, group_reporter) = Progress::new(Task::group(), erased_observer);
+        let (group, group_reporter, _requester) = Progress::new(Task::group(), erased_observer);
 
         for weight in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             let error = group
@@ -730,7 +731,7 @@ mod links {
 
     fn fixture() -> Fixture {
         let (observer, erased_observer) = HintCounter::new();
-        let (r, reporter) = Progress::new(Task::group(), erased_observer);
+        let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
 
         let a = r.add_child(Task::group(), 1.0).unwrap();
         let b = r.add_child(Task::group(), 3.0).unwrap();
@@ -841,7 +842,8 @@ mod links {
         let fixture = fixture();
         let c = fixture.a.add_child(Task::group(), 1.0).unwrap();
 
-        let (other, _other_reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+        let (other, _other_reporter, _requester) =
+            Progress::new(Task::group(), Arc::new(NopObserver));
         let o = other
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
@@ -901,7 +903,7 @@ mod links {
 
     #[test]
     fn opposing_links_commit_exactly_one() {
-        let (root, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+        let (root, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
         let g1 = root.add_child(Task::group(), 1.0).unwrap();
         let g2 = root.add_child(Task::group(), 1.0).unwrap();
 
@@ -971,7 +973,8 @@ mod links {
     fn set_link_weight_errors() {
         let fixture = fixture();
 
-        let (other, _other_reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+        let (other, _other_reporter, _requester) =
+            Progress::new(Task::group(), Arc::new(NopObserver));
         let o = other
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
@@ -1017,7 +1020,7 @@ mod actions {
     #[test]
     fn registration_is_advertised() {
         let (observer, erased_observer) = HintCounter::new();
-        let (progress, reporter) =
+        let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         let hints = observer.count();
@@ -1036,7 +1039,7 @@ mod actions {
     #[test]
     fn replacement_gets_fresh_id_and_drops_old_handler() {
         let (_observer, erased_observer) = HintCounter::new();
-        let (progress, reporter) =
+        let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         let token = Arc::new(());
@@ -1061,7 +1064,7 @@ mod actions {
     #[test]
     fn kinds_and_custom_keys_are_unique_per_task() {
         let (_observer, erased_observer) = HintCounter::new();
-        let (progress, reporter) =
+        let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         let cancel = progress.register_action(ActionKind::Cancel, || {});
@@ -1131,7 +1134,7 @@ mod actions {
     #[test]
     fn remove_action_by_id() {
         let (observer, erased_observer) = HintCounter::new();
-        let (r, reporter) = Progress::new(Task::group(), erased_observer);
+        let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
 
         let p = r
             .add_child(Task::work(Completion::Indeterminate), 1.0)
@@ -1176,7 +1179,7 @@ mod actions {
     #[test]
     fn pruning_releases_handlers() {
         let (_observer, erased_observer) = HintCounter::new();
-        let (r, _reporter) = Progress::new(Task::group(), erased_observer);
+        let (r, _reporter, _requester) = Progress::new(Task::group(), erased_observer);
         let x = r
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
@@ -1197,7 +1200,7 @@ mod actions {
     #[test]
     fn closure_releases_handlers_keeps_descriptors() {
         let (_observer, erased_observer) = HintCounter::new();
-        let (root, reporter) =
+        let (root, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
         let token = Arc::new(());
@@ -1242,7 +1245,7 @@ mod retention {
 
     fn fixture() -> Fixture {
         let (observer, erased_observer) = HintCounter::new();
-        let (r, reporter) = Progress::new(Task::group(), erased_observer);
+        let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
 
         let a = r.add_child(Task::group(), 1.0).unwrap();
         let b = r.add_child(Task::group(), 3.0).unwrap();
@@ -1331,7 +1334,7 @@ mod retention {
     #[test]
     fn pruning_cascades_and_respects_retention() {
         let (_observer, erased_observer) = HintCounter::new();
-        let (r, reporter) = Progress::new(Task::group(), erased_observer);
+        let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
 
         let g = r.add_child(Task::group(), 1.0).unwrap();
         let w = g.add_child(Task::work(determinate(1, 1)), 1.0).unwrap();
@@ -1369,7 +1372,8 @@ mod retention {
     fn unlink_noop_and_errors() {
         let fixture = fixture();
 
-        let (other, _other_reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+        let (other, _other_reporter, _requester) =
+            Progress::new(Task::group(), Arc::new(NopObserver));
         let o = other
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
@@ -1388,7 +1392,7 @@ mod retention {
     #[test]
     fn root_retained_without_handles() {
         let (_observer, erased_observer) = HintCounter::new();
-        let (r, reporter) = Progress::new(Task::group(), erased_observer);
+        let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
         let root_id = r.id();
         let c = r
             .add_child(Task::work(Completion::Indeterminate), 1.0)

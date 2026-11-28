@@ -2,14 +2,16 @@ use crate::{test_support::HintCounter, Completion, Link, Progress, Reporter, Tas
 
 fn new_work(completion: Completion) -> (Progress, Reporter) {
     let (_observer, observer) = HintCounter::new();
+    let (progress, reporter, _requester) = Progress::new(Task::work(completion), observer);
 
-    Progress::new(Task::work(completion), observer)
+    (progress, reporter)
 }
 
 fn new_group() -> (Progress, Reporter) {
     let (_observer, observer) = HintCounter::new();
+    let (progress, reporter, _requester) = Progress::new(Task::group(), observer);
 
-    Progress::new(Task::group(), observer)
+    (progress, reporter)
 }
 
 fn assert_fraction(actual: Option<f64>, expected: f64) {
@@ -299,7 +301,7 @@ mod records {
     fn work_root_and_unknown_id() {
         let (_observer, observer) = HintCounter::new();
 
-        let (_progress, reporter) = Progress::new(
+        let (_progress, reporter, _requester) = Progress::new(
             Task::work(Completion::Discovering { completed: 3 }),
             observer,
         );

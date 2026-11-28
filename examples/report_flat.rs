@@ -6,7 +6,7 @@ fn main() {
     let (observer, receiver) = StdMpscObserver::channel();
     let observer = Arc::new(observer);
 
-    let (progress, reporter) = Progress::new(
+    let (progress, reporter, _requester) = Progress::new(
         Task::work(Completion::Determinate {
             completed: 0,
             total: 100,
