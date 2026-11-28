@@ -1007,6 +1007,219 @@ mod links {
     }
 }
 
+mod actions {
+    use std::sync::Arc;
+
+    use crate::{ActionDescriptor, ActionKind};
+
+    use super::*;
+
+    #[test]
+    fn registration_is_advertised() {
+        let (observer, erased_observer) = HintCounter::new();
+        let (progress, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
+
+        let hints = observer.count();
+        let id = progress.register_action(ActionKind::Cancel, || {});
+
+        assert_eq!(
+            reporter.report().root().actions,
+            vec![ActionDescriptor {
+                id,
+                kind: ActionKind::Cancel,
+            }]
+        );
+        assert_eq!(observer.count(), hints + 1);
+    }
+
+    #[test]
+    fn replacement_gets_fresh_id_and_drops_old_handler() {
+        let (_observer, erased_observer) = HintCounter::new();
+        let (progress, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
+
+        let token = Arc::new(());
+        let captured = Arc::clone(&token);
+
+        let id1 = progress.register_action(ActionKind::Cancel, move || {
+            let _ = Arc::strong_count(&captured);
+        });
+        let id2 = progress.register_action(ActionKind::Cancel, || {});
+
+        assert_ne!(id1, id2);
+        assert_eq!(
+            reporter.report().root().actions,
+            vec![ActionDescriptor {
+                id: id2,
+                kind: ActionKind::Cancel,
+            }]
+        );
+        assert_eq!(Arc::strong_count(&token), 1);
+    }
+
+    #[test]
+    fn kinds_and_custom_keys_are_unique_per_task() {
+        let (_observer, erased_observer) = HintCounter::new();
+        let (progress, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
+
+        let cancel = progress.register_action(ActionKind::Cancel, || {});
+        let pause = progress.register_action(ActionKind::Pause, || {});
+        let resume = progress.register_action(ActionKind::Resume, || {});
+        let retry = progress.register_action(
+            ActionKind::Custom {
+                key: "retry".into(),
+                label: "Retry".into(),
+            },
+            || {},
+        );
+        let skip = progress.register_action(
+            ActionKind::Custom {
+                key: "skip".into(),
+                label: "Skip".into(),
+            },
+            || {},
+        );
+        let retry_again = progress.register_action(
+            ActionKind::Custom {
+                key: "retry".into(),
+                label: "Try again".into(),
+            },
+            || {},
+        );
+
+        assert_ne!(retry, retry_again);
+
+        let mut actions = reporter.report().root().actions.clone();
+
+        actions.sort_by_key(|action| action.id);
+
+        assert_eq!(
+            actions,
+            vec![
+                ActionDescriptor {
+                    id: cancel,
+                    kind: ActionKind::Cancel,
+                },
+                ActionDescriptor {
+                    id: pause,
+                    kind: ActionKind::Pause,
+                },
+                ActionDescriptor {
+                    id: resume,
+                    kind: ActionKind::Resume,
+                },
+                ActionDescriptor {
+                    id: skip,
+                    kind: ActionKind::Custom {
+                        key: "skip".into(),
+                        label: "Skip".into(),
+                    },
+                },
+                ActionDescriptor {
+                    id: retry_again,
+                    kind: ActionKind::Custom {
+                        key: "retry".into(),
+                        label: "Try again".into(),
+                    },
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn remove_action_by_id() {
+        let (observer, erased_observer) = HintCounter::new();
+        let (r, reporter) = Progress::new(Task::group(), erased_observer);
+
+        let p = r
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
+        let q = r
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
+
+        let token = Arc::new(());
+        let captured = Arc::clone(&token);
+
+        let p_id = p.register_action(ActionKind::Cancel, move || {
+            let _ = Arc::strong_count(&captured);
+        });
+        let q_id = q.register_action(ActionKind::Pause, || {});
+
+        let hints = observer.count();
+
+        p.remove_action(p_id);
+
+        let report = reporter.report();
+
+        assert!(report.get(p.id()).unwrap().actions.is_empty());
+        assert_eq!(Arc::strong_count(&token), 1);
+        assert_eq!(observer.count(), hints + 1);
+
+        p.remove_action(p_id);
+        p.remove_action(q_id);
+
+        let report = reporter.report();
+
+        assert_eq!(observer.count(), hints + 1);
+        assert_eq!(
+            report.get(q.id()).unwrap().actions,
+            vec![ActionDescriptor {
+                id: q_id,
+                kind: ActionKind::Pause,
+            }]
+        );
+    }
+
+    #[test]
+    fn pruning_releases_handlers() {
+        let (_observer, erased_observer) = HintCounter::new();
+        let (r, _reporter) = Progress::new(Task::group(), erased_observer);
+        let x = r
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
+
+        let token = Arc::new(());
+        let captured = Arc::clone(&token);
+
+        x.register_action(ActionKind::Cancel, move || {
+            let _ = Arc::strong_count(&captured);
+        });
+
+        r.unlink(x.id()).unwrap();
+        drop(x);
+
+        assert_eq!(Arc::strong_count(&token), 1);
+    }
+
+    #[test]
+    fn closure_releases_handlers_keeps_descriptors() {
+        let (_observer, erased_observer) = HintCounter::new();
+        let (root, reporter) =
+            Progress::new(Task::work(Completion::Indeterminate), erased_observer);
+
+        let token = Arc::new(());
+        let captured = Arc::clone(&token);
+
+        let id = root.register_action(ActionKind::Resume, move || {
+            let _ = Arc::strong_count(&captured);
+        });
+
+        drop(root);
+
+        assert_eq!(Arc::strong_count(&token), 1);
+        assert_eq!(
+            reporter.report().root().actions,
+            vec![ActionDescriptor {
+                id,
+                kind: ActionKind::Resume,
+            }]
+        );
+    }
+}
+
 mod retention {
     use std::{collections::HashSet, sync::Arc};
 
