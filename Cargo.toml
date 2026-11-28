@@ -42,3 +42,8 @@ required-features = ["test-utils"]
 name = "report"
 harness = false
 required-features = ["test-utils"]
+
+[[bench]]
+name = "concurrent"
+harness = false
+required-features = ["test-utils"]

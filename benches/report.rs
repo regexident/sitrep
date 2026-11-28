@@ -2,71 +2,103 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 
-use sitrep::{
-    test_utils::{make_hierarchy, make_stand_alone},
-    Completion,
-};
+use sitrep::test_utils::{make_hierarchy, make_shared_hierarchy, make_stand_alone};
 
 const ITERATIONS: usize = 10_000;
 
-pub fn stand_alone(c: &mut Criterion) {
-    c.bench_function("report(): stand-alone", |b| {
-        let (progress, reporter, _) = make_stand_alone(None);
+pub fn unchanged(c: &mut Criterion) {
+    let mut group = c.benchmark_group("report(): unchanged");
 
-        // Make sure we actually have stuff to compute for the report:
-        progress.set_label(Some("label".into()));
-        progress
-            .set_completion(Completion::Determinate {
-                completed: 1,
-                total: 10,
-            })
-            .unwrap();
+    group.bench_function("stand-alone", |b| {
+        let (progress, reporter, _) = make_stand_alone();
 
         b.iter(|| {
             for _ in 0..ITERATIONS {
-                progress.increment_completed().unwrap();
-
-                let report = reporter.report();
-
-                black_box(report);
+                black_box(reporter.report());
             }
         });
 
         drop(progress);
     });
-}
 
-pub fn hierarchical(c: &mut Criterion) {
-    c.bench_function("report(): hierarchical", |b| {
-        let (progresses, reporter, _) = make_hierarchy();
-
-        // Make sure we actually have stuff to compute for the report:
-        for progress in progresses.iter() {
-            progress.set_label(Some("label".into()));
-            progress
-                .set_completion(Completion::Determinate {
-                    completed: 1,
-                    total: 10,
-                })
-                .unwrap();
-        }
+    group.bench_function("hierarchy", |b| {
+        let (leaves, reporter, _) = make_hierarchy();
 
         b.iter(|| {
-            for i in 0..ITERATIONS {
-                // Poor man's deterministic pseudo-random sample using a prime-number:
-                let idx = (i * 13) % progresses.len();
-
-                progresses[idx].increment_completed().unwrap();
-
-                let report = reporter.report();
-
-                black_box(report);
+            for _ in 0..ITERATIONS {
+                black_box(reporter.report());
             }
         });
 
-        drop(progresses);
+        drop(leaves);
     });
+
+    group.bench_function("shared hierarchy", |b| {
+        let (leaves, reporter, _) = make_shared_hierarchy();
+
+        b.iter(|| {
+            for _ in 0..ITERATIONS {
+                black_box(reporter.report());
+            }
+        });
+
+        drop(leaves);
+    });
+
+    group.finish();
 }
 
-criterion_group!(benches, stand_alone, hierarchical);
+pub fn changed(c: &mut Criterion) {
+    let mut group = c.benchmark_group("report(): changed");
+
+    group.bench_function("stand-alone", |b| {
+        let (progress, reporter, _) = make_stand_alone();
+
+        b.iter(|| {
+            for _ in 0..ITERATIONS {
+                progress.increment_completed().unwrap();
+
+                black_box(reporter.report());
+            }
+        });
+
+        drop(progress);
+    });
+
+    group.bench_function("hierarchy", |b| {
+        let (leaves, reporter, _) = make_hierarchy();
+
+        b.iter(|| {
+            for index in 0..ITERATIONS {
+                let leaf = (index * 13) % leaves.len();
+
+                leaves[leaf].increment_completed().unwrap();
+
+                black_box(reporter.report());
+            }
+        });
+
+        drop(leaves);
+    });
+
+    group.bench_function("shared hierarchy", |b| {
+        let (leaves, reporter, _) = make_shared_hierarchy();
+
+        b.iter(|| {
+            for index in 0..ITERATIONS {
+                let leaf = (index * 13) % leaves.len();
+
+                leaves[leaf].increment_completed().unwrap();
+
+                black_box(reporter.report());
+            }
+        });
+
+        drop(leaves);
+    });
+
+    group.finish();
+}
+
+criterion_group!(benches, unchanged, changed);
 criterion_main!(benches);
