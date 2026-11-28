@@ -11,7 +11,7 @@ const ITERATIONS: usize = 10_000;
 
 pub fn stand_alone(c: &mut Criterion) {
     c.bench_function("report(): stand-alone", |b| {
-        let (progress, reporter) = make_stand_alone(None);
+        let (progress, reporter, _) = make_stand_alone(None);
 
         // Make sure we actually have stuff to compute for the report:
         progress.set_label(Some("label".into()));
@@ -38,7 +38,7 @@ pub fn stand_alone(c: &mut Criterion) {
 
 pub fn hierarchical(c: &mut Criterion) {
     c.bench_function("report(): hierarchical", |b| {
-        let (progresses, reporter) = make_hierarchy();
+        let (progresses, reporter, _) = make_hierarchy();
 
         // Make sure we actually have stuff to compute for the report:
         for progress in progresses.iter() {

@@ -38,7 +38,7 @@ impl Report {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(
+    /// let (progress, reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Indeterminate),
     ///     Arc::new(NopObserver),
     /// );
@@ -61,7 +61,7 @@ impl Report {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (group, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let (group, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
     ///
     /// let child = group
     ///     .add_child(Task::work(Completion::Indeterminate), 1.0)
@@ -165,7 +165,7 @@ impl Reporter {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(
+    /// let (progress, reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Indeterminate),
     ///     Arc::new(NopObserver),
     /// );

@@ -15,7 +15,7 @@ pub fn stand_alone(c: &mut Criterion) {
             BenchmarkId::from_parameter(format!("{threads} threads")),
             &threads,
             |b, &threads| {
-                let (progress, _) = make_stand_alone(None);
+                let (progress, _, _) = make_stand_alone(None);
 
                 b.iter(|| {
                     let mut handles = vec![];
@@ -52,7 +52,7 @@ pub fn hierarchical(c: &mut Criterion) {
             BenchmarkId::from_parameter(format!("{threads} threads")),
             &threads,
             |b, &threads| {
-                let (progresses, _) = make_hierarchy();
+                let (progresses, _, _) = make_hierarchy();
 
                 b.iter(|| {
                     let mut handles = vec![];
