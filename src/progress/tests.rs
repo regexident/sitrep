@@ -1006,3 +1006,188 @@ mod links {
         assert_eq!(fixture.observer.count(), hints);
     }
 }
+
+mod retention {
+    use std::{collections::HashSet, sync::Arc};
+
+    use crate::Link;
+
+    use super::*;
+
+    struct Fixture {
+        observer: Arc<HintCounter>,
+        reporter: Reporter,
+        a: Progress,
+        b: Progress,
+        x: Progress,
+        y: Progress,
+    }
+
+    fn determinate(completed: usize, total: usize) -> Completion {
+        Completion::Determinate { completed, total }
+    }
+
+    fn fixture() -> Fixture {
+        let (observer, erased_observer) = HintCounter::new();
+        let (r, reporter) = Progress::new(Task::group(), erased_observer);
+
+        let a = r.add_child(Task::group(), 1.0).unwrap();
+        let b = r.add_child(Task::group(), 3.0).unwrap();
+
+        let x = a.add_child(Task::work(determinate(3, 10)), 1.0).unwrap();
+
+        b.link(&x, 1.0).unwrap();
+
+        let y = b.add_child(Task::work(determinate(1, 1)), 3.0).unwrap();
+
+        Fixture {
+            observer,
+            reporter,
+            a,
+            b,
+            x,
+            y,
+        }
+    }
+
+    #[test]
+    fn unlink_one_of_two_parents_keeps_task() {
+        let fixture = fixture();
+        let hints = fixture.observer.count();
+
+        assert_eq!(fixture.a.unlink(fixture.x.id()), Ok(()));
+
+        let report = fixture.reporter.report();
+
+        assert!(report.get(fixture.x.id()).is_some());
+        assert!(report.get(fixture.a.id()).unwrap().links.is_empty());
+        assert!(report.get(fixture.b.id()).unwrap().links.contains(&Link {
+            child: fixture.x.id(),
+            weight: 1.0,
+        }));
+        assert_eq!(fixture.observer.count(), hints + 1);
+    }
+
+    #[test]
+    fn held_unreachable_task_updates_and_relinks() {
+        let fixture = fixture();
+
+        assert_eq!(fixture.a.unlink(fixture.x.id()), Ok(()));
+        assert_eq!(fixture.b.unlink(fixture.x.id()), Ok(()));
+
+        assert_eq!(fixture.reporter.report().get(fixture.x.id()), None);
+
+        assert_eq!(fixture.x.set_completion(determinate(9, 10)), Ok(()));
+
+        fixture.a.link(&fixture.x, 2.0).unwrap();
+
+        let report = fixture.reporter.report();
+        let record = report.get(fixture.x.id()).expect("expected X's record");
+
+        assert_eq!(record.id, fixture.x.id());
+        assert_eq!(record.kind, TaskKind::Work(determinate(9, 10)));
+        assert_eq!(
+            report.get(fixture.a.id()).unwrap().links,
+            vec![Link {
+                child: fixture.x.id(),
+                weight: 2.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn dropping_last_handle_prunes_unlinked_task() {
+        let fixture = fixture();
+
+        fixture.a.unlink(fixture.x.id()).unwrap();
+        fixture.b.unlink(fixture.x.id()).unwrap();
+
+        let probe = Arc::downgrade(&fixture.x.node);
+        let x_id = fixture.x.id();
+
+        drop(fixture.x);
+
+        assert!(probe.upgrade().is_none());
+        assert_eq!(fixture.a.unlink(x_id), Err(GraphError::UnknownNode));
+
+        let new_child = fixture.a.add_child(Task::group(), 1.0).unwrap();
+
+        assert_ne!(new_child.id(), x_id);
+    }
+
+    #[test]
+    fn pruning_cascades_and_respects_retention() {
+        let (_observer, erased_observer) = HintCounter::new();
+        let (r, reporter) = Progress::new(Task::group(), erased_observer);
+
+        let g = r.add_child(Task::group(), 1.0).unwrap();
+        let w = g.add_child(Task::work(determinate(1, 1)), 1.0).unwrap();
+        let s = g.add_child(Task::work(determinate(1, 1)), 1.0).unwrap();
+        let h = g.add_child(Task::work(determinate(1, 1)), 1.0).unwrap();
+
+        r.link(&s, 1.0).unwrap();
+
+        let g_probe = Arc::downgrade(&g.node);
+        let w_probe = Arc::downgrade(&w.node);
+        let s_probe = Arc::downgrade(&s.node);
+        let g_id = g.id();
+        let s_id = s.id();
+
+        drop(g);
+        drop(w);
+        drop(s);
+
+        assert_eq!(r.unlink(g_id), Ok(()));
+
+        assert!(g_probe.upgrade().is_none());
+        assert!(w_probe.upgrade().is_none());
+        assert!(s_probe.upgrade().is_some());
+
+        let report = reporter.report();
+
+        assert_eq!(report.get(s_id).expect("expected S under R").id, s_id);
+        assert_eq!(report.get(h.id()), None);
+        assert_eq!(h.set_completed(1), Ok(()));
+        assert_eq!(r.link(&h, 1.0), Ok(()));
+        assert!(reporter.report().get(h.id()).is_some());
+    }
+
+    #[test]
+    fn unlink_noop_and_errors() {
+        let fixture = fixture();
+
+        let (other, _other_reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+        let o = other
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
+
+        let before = fixture.reporter.report();
+        let hints = fixture.observer.count();
+
+        assert_eq!(fixture.a.unlink(fixture.y.id()), Ok(()));
+        assert_eq!(fixture.x.unlink(fixture.y.id()), Err(GraphError::NotAGroup));
+        assert_eq!(fixture.a.unlink(o.id()), Err(GraphError::UnknownNode));
+
+        assert_eq!(fixture.reporter.report(), before);
+        assert_eq!(fixture.observer.count(), hints);
+    }
+
+    #[test]
+    fn root_retained_without_handles() {
+        let (_observer, erased_observer) = HintCounter::new();
+        let (r, reporter) = Progress::new(Task::group(), erased_observer);
+        let root_id = r.id();
+        let c = r
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
+        let c_id = c.id();
+
+        drop(r);
+
+        let report = reporter.report();
+        let ids: HashSet<_> = report.nodes.keys().copied().collect();
+
+        assert_eq!(report.root, root_id);
+        assert_eq!(ids, [root_id, c_id].into_iter().collect());
+    }
+}
