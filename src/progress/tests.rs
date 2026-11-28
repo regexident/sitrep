@@ -702,3 +702,252 @@ mod typed_updates {
         assert_eq!(group_observer.count(), 0);
     }
 }
+
+mod links {
+    use std::{
+        collections::HashSet,
+        sync::{Arc, Barrier},
+        thread,
+    };
+
+    use crate::Link;
+
+    use super::*;
+
+    struct Fixture {
+        observer: Arc<HintCounter>,
+        reporter: Reporter,
+        r: Progress,
+        a: Progress,
+        b: Progress,
+        x: Progress,
+        y: Progress,
+    }
+
+    fn determinate(completed: usize, total: usize) -> Completion {
+        Completion::Determinate { completed, total }
+    }
+
+    fn fixture() -> Fixture {
+        let (observer, erased_observer) = HintCounter::new();
+        let (r, reporter) = Progress::new(Task::group(), erased_observer);
+
+        let a = r.add_child(Task::group(), 1.0).unwrap();
+        let b = r.add_child(Task::group(), 3.0).unwrap();
+
+        let x = a.add_child(Task::work(determinate(3, 10)), 1.0).unwrap();
+
+        b.link(&x, 1.0).unwrap();
+
+        let y = b.add_child(Task::work(determinate(1, 1)), 3.0).unwrap();
+
+        Fixture {
+            observer,
+            reporter,
+            r,
+            a,
+            b,
+            x,
+            y,
+        }
+    }
+
+    fn assert_fraction(actual: Option<f64>, expected: f64) {
+        let actual = actual.expect("expected a fraction");
+
+        assert!(
+            (actual - expected).abs() <= 1e-12,
+            "expected {expected}, got {actual}"
+        );
+    }
+
+    fn sorted_links(links: &[Link]) -> Vec<Link> {
+        let mut links = links.to_vec();
+
+        links.sort_by_key(|link| link.child);
+
+        links
+    }
+
+    #[test]
+    fn shared_work_matches_weighted_example() {
+        let fixture = fixture();
+        let report = fixture.reporter.report();
+
+        let ids: HashSet<_> = report.nodes.keys().copied().collect();
+        let expected: HashSet<_> = [
+            fixture.r.id(),
+            fixture.a.id(),
+            fixture.b.id(),
+            fixture.x.id(),
+            fixture.y.id(),
+        ]
+        .into_iter()
+        .collect();
+
+        assert_eq!(ids, expected);
+
+        let a = report.get(fixture.a.id()).expect("expected A's record");
+
+        assert_eq!((a.completed, a.total), (3, 10));
+        assert_fraction(a.fraction, 0.3);
+        assert_eq!(
+            a.links,
+            vec![Link {
+                child: fixture.x.id(),
+                weight: 1.0,
+            }]
+        );
+
+        let b = report.get(fixture.b.id()).expect("expected B's record");
+
+        assert_eq!((b.completed, b.total), (4, 11));
+        assert_fraction(b.fraction, 0.825);
+        assert_eq!(
+            sorted_links(&b.links),
+            vec![
+                Link {
+                    child: fixture.x.id(),
+                    weight: 1.0,
+                },
+                Link {
+                    child: fixture.y.id(),
+                    weight: 3.0,
+                },
+            ]
+        );
+
+        let root = report.root();
+
+        assert_eq!((root.completed, root.total), (7, 21));
+        assert_fraction(root.fraction, 0.69375);
+        assert_eq!(
+            sorted_links(&root.links),
+            vec![
+                Link {
+                    child: fixture.a.id(),
+                    weight: 1.0,
+                },
+                Link {
+                    child: fixture.b.id(),
+                    weight: 3.0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_links_leave_graph_unchanged() {
+        let fixture = fixture();
+        let c = fixture.a.add_child(Task::group(), 1.0).unwrap();
+
+        let (other, _other_reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+        let o = other
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
+
+        let before = fixture.reporter.report();
+        let hints = fixture.observer.count();
+
+        let error = fixture.x.link(&fixture.y, 1.0).unwrap_err();
+
+        assert_eq!(error, GraphError::NotAGroup);
+        assert_eq!(error.to_string(), "only group tasks can have children");
+
+        for weight in [0.0, f64::NAN, f64::INFINITY] {
+            let error = fixture.a.link(&fixture.y, weight).unwrap_err();
+
+            assert_eq!(error, GraphError::InvalidWeight);
+            assert_eq!(
+                error.to_string(),
+                "link weight must be finite and strictly positive"
+            );
+        }
+
+        let error = fixture.a.link(&o, 1.0).unwrap_err();
+
+        assert_eq!(error, GraphError::ForeignNode);
+        assert_eq!(
+            error.to_string(),
+            "the task belongs to another progress session"
+        );
+
+        let error = fixture.a.link(&fixture.a, 1.0).unwrap_err();
+
+        assert_eq!(error, GraphError::SelfLink);
+        assert_eq!(error.to_string(), "a task cannot link to itself");
+
+        let error = fixture.a.link(&fixture.r, 1.0).unwrap_err();
+
+        assert_eq!(error, GraphError::RootLink);
+        assert_eq!(
+            error.to_string(),
+            "the root task cannot be linked as a child"
+        );
+
+        let error = fixture.b.link(&fixture.x, 1.0).unwrap_err();
+
+        assert_eq!(error, GraphError::DuplicateLink);
+        assert_eq!(error.to_string(), "the link already exists");
+
+        let error = c.link(&fixture.a, 1.0).unwrap_err();
+
+        assert_eq!(error, GraphError::Cycle);
+        assert_eq!(error.to_string(), "the link would create a cycle");
+
+        assert_eq!(fixture.reporter.report(), before);
+        assert_eq!(fixture.observer.count(), hints);
+    }
+
+    #[test]
+    fn opposing_links_commit_exactly_one() {
+        let (root, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+        let g1 = root.add_child(Task::group(), 1.0).unwrap();
+        let g2 = root.add_child(Task::group(), 1.0).unwrap();
+
+        let barrier = Arc::new(Barrier::new(2));
+
+        let first = {
+            let barrier = Arc::clone(&barrier);
+            let (g1, g2) = (g1.clone(), g2.clone());
+
+            thread::spawn(move || {
+                barrier.wait();
+
+                g1.link(&g2, 1.0)
+            })
+        };
+
+        let second = {
+            let barrier = Arc::clone(&barrier);
+            let (g1, g2) = (g1.clone(), g2.clone());
+
+            thread::spawn(move || {
+                barrier.wait();
+
+                g2.link(&g1, 1.0)
+            })
+        };
+
+        let results = [first.join().unwrap(), second.join().unwrap()];
+
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|result| **result == Err(GraphError::Cycle))
+                .count(),
+            1
+        );
+
+        let report = reporter.report();
+        let g1_links = &report.get(g1.id()).unwrap().links;
+        let g2_links = &report.get(g2.id()).unwrap().links;
+
+        let g1_to_g2 = g1_links.iter().any(|link| link.child == g2.id());
+        let g2_to_g1 = g2_links.iter().any(|link| link.child == g1.id());
+
+        assert!(g1_to_g2 ^ g2_to_g1);
+    }
+
+}
