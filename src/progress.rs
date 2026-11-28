@@ -36,8 +36,9 @@ impl ProgressId {
 
 /// A progress handle.
 ///
-/// Cloning a handle registers another writer in the progress' session. The
-/// session releases its observer when the last writer drops.
+/// Cloning a handle registers another writer in the progress' session and
+/// keeps the node in its graph. The session releases its observer when the
+/// last writer drops.
 pub struct Progress {
     /// The node written through this handle.
     node: Arc<Node>,
@@ -543,6 +544,7 @@ impl Progress {
 
 impl Clone for Progress {
     fn clone(&self) -> Self {
+        self.node.acquire_handle();
         self.session.acquire_writer();
 
         Self {
@@ -555,7 +557,13 @@ impl Clone for Progress {
 
 impl Drop for Progress {
     fn drop(&mut self) {
+        let last_handle = self.node.release_handle();
+
         self.session.release_writer();
+
+        if last_handle {
+            self.graph.prune_unretained(self.node.id());
+        }
     }
 }
 
