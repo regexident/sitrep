@@ -1,4 +1,6 @@
-use crate::{test_support::HintCounter, Completion, Link, Progress, Reporter, Task, TaskKind};
+use crate::{
+    test_support::HintCounter, ActionKind, Completion, Link, Progress, Reporter, Task, TaskKind,
+};
 
 fn new_work(completion: Completion) -> (Progress, Reporter) {
     let (_observer, observer) = HintCounter::new();
@@ -316,6 +318,43 @@ mod records {
         assert_eq!(root.fraction, None);
         assert!(root.links.is_empty());
         assert_eq!(report.get(foreign.id()), None);
+    }
+}
+
+mod actions {
+    use super::*;
+
+    #[test]
+    fn get_action_matches_kind_and_custom_key() {
+        let (root, reporter) = new_group();
+
+        let cancel = root.register_action(ActionKind::Cancel, || {});
+        let retry = root.register_action(
+            ActionKind::Custom {
+                key: "retry".into(),
+                label: "Retry".into(),
+            },
+            || {},
+        );
+
+        let report = reporter.report();
+
+        assert_eq!(
+            report.root().get_action(ActionKind::Cancel).unwrap().id,
+            cancel
+        );
+        assert_eq!(
+            report
+                .root()
+                .get_action(&ActionKind::Custom {
+                    key: "retry".into(),
+                    label: "A different label".into(),
+                })
+                .unwrap()
+                .id,
+            retry
+        );
+        assert!(report.root().get_action(ActionKind::Pause).is_none());
     }
 }
 
