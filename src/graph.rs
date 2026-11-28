@@ -15,6 +15,7 @@ use std::{
 use parking_lot::{Mutex, RwLock};
 
 use crate::{
+    action::ActionDescriptor,
     error::GraphError,
     sync_point::{self, SyncPoint},
     task::{Task, TaskKind},
@@ -49,6 +50,8 @@ pub(crate) struct Entry {
 pub(crate) struct NodeData {
     /// The node's associated task.
     pub(crate) task: Task,
+    /// The actions the node's task advertises.
+    pub(crate) actions: Vec<ActionDescriptor>,
 }
 
 /// A node in a session's graph.
@@ -267,18 +270,14 @@ impl Graph {
         Ok((true, pruned))
     }
 
-    /// Prunes `id` when nothing retains it.
+    /// Prunes `id` when nothing retains it and returns the removed nodes.
     ///
-    /// The removed nodes are dropped after the topology guard is released, so
-    /// a node's destructor never runs under the lock.
-    pub(crate) fn prune_unretained(&self, id: ProgressId) {
-        let pruned = {
-            let mut topology = self.topology.write();
+    /// The removed nodes are returned so the caller can drop them and retire
+    /// their action registrations after the topology guard is released.
+    pub(crate) fn prune_unretained(&self, id: ProgressId) -> Vec<Arc<Node>> {
+        let mut topology = self.topology.write();
 
-            self.prune_locked(&mut topology, id)
-        };
-
-        drop(pruned);
+        self.prune_locked(&mut topology, id)
     }
 
     /// Removes `id` and every descendant the removal no longer retains.
@@ -359,7 +358,10 @@ impl Node {
             id: ProgressId::new_unique(),
             group: task.kind == TaskKind::Group,
             handles: AtomicUsize::new(1),
-            data: Mutex::new(NodeData { task }),
+            data: Mutex::new(NodeData {
+                task,
+                actions: Vec::new(),
+            }),
         })
     }
 
@@ -404,8 +406,10 @@ impl Node {
         result
     }
 
-    /// Clones the node's task under one data lock.
-    pub(crate) fn sample(&self) -> Task {
-        self.data.lock().task.clone()
+    /// Clones the node's task and action descriptors under one data lock.
+    pub(crate) fn sample(&self) -> (Task, Vec<ActionDescriptor>) {
+        let data = self.data.lock();
+
+        (data.task.clone(), data.actions.clone())
     }
 }

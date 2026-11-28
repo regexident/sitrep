@@ -9,11 +9,12 @@ use std::{
 };
 
 use crate::{
+    action::{ActionDescriptor, ActionId, ActionKind},
     error::{GraphError, UpdateError},
     graph::{Graph, Node},
     observer::Observer,
     report::Reporter,
-    session::Session,
+    session::{Registration, Session},
     task::{Completion, State, Task, TaskKind, TaskUpdate},
 };
 
@@ -288,6 +289,9 @@ impl Progress {
 
         let (changed, pruned) = self.graph.unlink(self.node.id(), child)?;
 
+        let handlers = self.retire_registrations(&pruned);
+
+        drop(handlers);
         drop(pruned);
 
         if changed {
@@ -295,6 +299,140 @@ impl Progress {
         }
 
         Ok(())
+    }
+
+    /// Registers `handler` for an action of `kind` on this task.
+    ///
+    /// A fresh [`ActionId`] is returned and advertised in the task's report.
+    /// Registering a standard kind that the task already advertises, or a
+    /// custom kind with the same key, replaces the earlier registration and
+    /// its handler; the custom label does not distinguish registrations. A
+    /// successful call sends one hint.
+    ///
+    /// A handler that strongly captures a `Progress` handle of the same
+    /// session creates an ownership cycle that keeps the session open. The
+    /// session therefore never releases the handler, so prefer signalling
+    /// through an `Arc<AtomicBool>` or a channel sender shared with the
+    /// frontend.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::{
+    ///     atomic::{AtomicBool, Ordering},
+    ///     Arc,
+    /// };
+    ///
+    /// use sitrep::{ActionKind, NopObserver, Progress, Task};
+    ///
+    /// let cancelled = Arc::new(AtomicBool::new(false));
+    /// let flag = Arc::clone(&cancelled);
+    ///
+    /// let (progress, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    ///
+    /// let id = progress.register_action(ActionKind::Cancel, move || {
+    ///     flag.store(true, Ordering::SeqCst);
+    /// });
+    ///
+    /// let actions = reporter.report().root().actions.clone();
+    ///
+    /// assert_eq!(actions[0].id, id);
+    /// assert_eq!(actions[0].kind, ActionKind::Cancel);
+    /// ```
+    pub fn register_action(
+        &self,
+        kind: ActionKind,
+        handler: impl Fn() + Send + Sync + 'static,
+    ) -> ActionId {
+        let handler: Arc<dyn Fn() + Send + Sync> = Arc::new(handler);
+
+        let (id, retired) = self.node.edit(|data| {
+            let id = ActionId::new_unique();
+
+            let mut registry = self.session.registry.lock();
+            let mut retired = Vec::new();
+
+            if let Some(position) = data
+                .actions
+                .iter()
+                .position(|action| action.kind.same_slot(&kind))
+            {
+                let action = data.actions.remove(position);
+
+                if let Some(registration) = registry.handlers.remove(&action.id) {
+                    retired.push(registration.handler);
+                }
+            }
+
+            data.actions.push(ActionDescriptor {
+                id,
+                kind: kind.clone(),
+            });
+
+            if registry.open {
+                registry.handlers.insert(
+                    id,
+                    Registration {
+                        task: self.node.id(),
+                        handler,
+                    },
+                );
+            } else {
+                retired.push(handler);
+            }
+
+            (id, retired)
+        });
+
+        drop(retired);
+
+        self.session.notify();
+
+        id
+    }
+
+    /// Removes the action with `id` from this task.
+    ///
+    /// The registration is removed only when this task advertises `id`, so an
+    /// identifier registered on another task is left untouched. A removed
+    /// handler is dropped after every library lock is released. Removing an
+    /// absent identifier changes nothing and sends no hint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{ActionKind, NopObserver, Progress, Task};
+    ///
+    /// let (progress, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let id = progress.register_action(ActionKind::Pause, || {});
+    ///
+    /// progress.remove_action(id);
+    ///
+    /// assert!(reporter.report().root().actions.is_empty());
+    /// ```
+    pub fn remove_action(&self, id: ActionId) {
+        let removed = self.node.edit(|data| {
+            let position = data.actions.iter().position(|action| action.id == id)?;
+
+            data.actions.remove(position);
+
+            let mut registry = self.session.registry.lock();
+
+            Some(
+                registry
+                    .handlers
+                    .remove(&id)
+                    .map(|registration| registration.handler),
+            )
+        });
+
+        if let Some(handler) = removed {
+            drop(handler);
+
+            self.session.notify();
+        }
     }
 
     /// Returns the associated unique ID.
@@ -589,6 +727,20 @@ impl Progress {
 
         Ok(())
     }
+
+    /// Removes the registrations of the pruned nodes and returns their handlers.
+    ///
+    /// The caller drops the returned handlers after every library lock is
+    /// released.
+    fn retire_registrations(&self, pruned: &[Arc<Node>]) -> Vec<Arc<dyn Fn() + Send + Sync>> {
+        if pruned.is_empty() {
+            return Vec::new();
+        }
+
+        let tasks: Vec<ProgressId> = pruned.iter().map(|node| node.id()).collect();
+
+        self.session.retire(&tasks)
+    }
 }
 
 impl Clone for Progress {
@@ -611,7 +763,12 @@ impl Drop for Progress {
         self.session.release_writer();
 
         if last_handle {
-            self.graph.prune_unretained(self.node.id());
+            let pruned = self.graph.prune_unretained(self.node.id());
+
+            let handlers = self.retire_registrations(&pruned);
+
+            drop(handlers);
+            drop(pruned);
         }
     }
 }
