@@ -59,15 +59,14 @@ fn main() {
         .expect("the worker registers the cancel action");
 
     let report = reporter.report();
-    let cancel = report
-        .root()
-        .actions
-        .iter()
-        .find(|action| action.kind == ActionKind::Cancel)
-        .expect("the root advertises the cancel action");
+
+    assert!(
+        report.root().get_action(ActionKind::Cancel).is_some(),
+        "the root advertises the cancel action"
+    );
 
     requester
-        .request(report.root, cancel.id)
+        .request(report.root, ActionKind::Cancel)
         .expect("the root is reachable and advertises the action");
 
     start_sender
