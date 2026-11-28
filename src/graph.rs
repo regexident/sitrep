@@ -181,6 +181,41 @@ impl Graph {
 
         Ok(())
     }
+
+    /// Reweights the edge from `parent` to `child`.
+    ///
+    /// Returns whether the weight changed. A missing node or edge is rejected
+    /// without a change.
+    pub(crate) fn set_link_weight(
+        &self,
+        parent: ProgressId,
+        child: ProgressId,
+        weight: f64,
+    ) -> Result<bool, GraphError> {
+        let mut topology = self.topology.write();
+
+        if !topology.entries.contains_key(&child) {
+            return Err(GraphError::UnknownNode);
+        }
+
+        let children = &mut topology
+            .entries
+            .get_mut(&parent)
+            .expect("a handle always refers to a node in its graph")
+            .children;
+
+        let Some(link) = children.iter_mut().find(|(id, _)| *id == child) else {
+            return Err(GraphError::MissingLink);
+        };
+
+        if link.1 == weight {
+            return Ok(false);
+        }
+
+        link.1 = weight;
+
+        Ok(true)
+    }
 }
 
 /// Returns whether `target` is reachable from `from` through child edges.

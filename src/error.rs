@@ -58,6 +58,10 @@ pub enum GraphError {
     DuplicateLink,
     /// The link would create a cycle.
     Cycle,
+    /// The task is absent from the progress session.
+    UnknownNode,
+    /// The link to reweight does not exist.
+    MissingLink,
 }
 
 impl fmt::Display for GraphError {
@@ -74,6 +78,8 @@ impl fmt::Display for GraphError {
             Self::RootLink => formatter.write_str("the root task cannot be linked as a child"),
             Self::DuplicateLink => formatter.write_str("the link already exists"),
             Self::Cycle => formatter.write_str("the link would create a cycle"),
+            Self::UnknownNode => formatter.write_str("no such task in this progress session"),
+            Self::MissingLink => formatter.write_str("no such link"),
         }
     }
 }
