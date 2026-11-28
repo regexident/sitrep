@@ -1,35 +1,32 @@
-use std::sync::Arc;
-
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 
 use sitrep::test_utils::{make_hierarchy, make_stand_alone};
 
-const THREAD_STEPS: [usize; 11] = [1, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+const THREAD_STEPS: [usize; 5] = [1, 2, 4, 8, 16];
 const ITERATIONS: usize = 10_000;
 
 pub fn stand_alone(c: &mut Criterion) {
     let mut group = c.benchmark_group("update(): stand-alone");
+
     for threads in THREAD_STEPS {
         group.throughput(Throughput::Elements(threads as u64));
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{threads} threads")),
             &threads,
             |b, &threads| {
-                let (progress, _, _) = make_stand_alone(None);
+                let (progress, _, _) = make_stand_alone();
 
                 b.iter(|| {
-                    let mut handles = vec![];
+                    let mut handles = Vec::with_capacity(threads);
 
-                    for _ in 1..=threads {
+                    for _ in 0..threads {
                         let progress = progress.clone();
 
-                        let handle = std::thread::spawn(move || {
+                        handles.push(std::thread::spawn(move || {
                             for _ in 0..(ITERATIONS / threads) {
                                 progress.increment_completed().unwrap();
                             }
-                        });
-
-                        handles.push(handle);
+                        }));
                     }
 
                     for handle in handles {
@@ -41,35 +38,32 @@ pub fn stand_alone(c: &mut Criterion) {
             },
         );
     }
+
     group.finish();
 }
 
-pub fn hierarchical(c: &mut Criterion) {
-    let mut group = c.benchmark_group("update(): hierarchical");
+pub fn independent_leaves(c: &mut Criterion) {
+    let mut group = c.benchmark_group("update(): independent leaves");
+
     for threads in THREAD_STEPS {
         group.throughput(Throughput::Elements(threads as u64));
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{threads} threads")),
             &threads,
             |b, &threads| {
-                let (progresses, _, _) = make_hierarchy();
+                let (leaves, _, _) = make_hierarchy();
 
                 b.iter(|| {
-                    let mut handles = vec![];
+                    let mut handles = Vec::with_capacity(threads);
 
-                    for t in 1..=threads {
-                        let progresses = Arc::clone(&progresses);
+                    for thread in 0..threads {
+                        let leaf = leaves[thread].clone();
 
-                        let handle = std::thread::spawn(move || {
-                            for i in 0..(ITERATIONS / threads) {
-                                // Poor man's deterministic pseudo-random sample using a prime-number:
-                                let idx = (t * i * 13) % progresses.len();
-
-                                progresses[idx].increment_completed().unwrap();
+                        handles.push(std::thread::spawn(move || {
+                            for _ in 0..(ITERATIONS / threads) {
+                                leaf.increment_completed().unwrap();
                             }
-                        });
-
-                        handles.push(handle);
+                        }));
                     }
 
                     for handle in handles {
@@ -77,12 +71,13 @@ pub fn hierarchical(c: &mut Criterion) {
                     }
                 });
 
-                drop(progresses);
+                drop(leaves);
             },
         );
     }
+
     group.finish();
 }
 
-criterion_group!(benches, stand_alone, hierarchical,);
+criterion_group!(benches, stand_alone, independent_leaves);
 criterion_main!(benches);

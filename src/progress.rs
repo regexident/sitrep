@@ -798,32 +798,70 @@ pub mod test_utils {
         }
     }
 
-    #[doc(hidden)]
-    pub fn make_stand_alone(
-        observer: Option<Arc<dyn Observer>>,
-    ) -> (Progress, Reporter, ActionRequester) {
-        let observer = observer.unwrap_or_else(|| Arc::new(NopObserver));
+    fn leaf_task() -> Task {
+        Task::work(Completion::Determinate {
+            completed: 0,
+            total: 10,
+        })
+    }
 
-        Progress::new(Task::work(Completion::Indeterminate), observer)
+    #[doc(hidden)]
+    pub fn make_stand_alone() -> (Progress, Reporter, ActionRequester) {
+        Progress::new(leaf_task(), Arc::new(NopObserver))
     }
 
     #[doc(hidden)]
     pub fn make_hierarchy() -> (Arc<Vec<Progress>>, Reporter, ActionRequester) {
         let (root, reporter, requester) = Progress::new(Task::group(), Arc::new(NopObserver));
 
-        let mut leaves = Vec::new();
+        let mut leaves = Vec::with_capacity(100);
 
-        for _ in 1..=10 {
+        for _ in 0..10 {
             let child = root
                 .add_child(Task::group(), 1.0)
                 .expect("a group accepts children");
 
-            for _ in 1..=10 {
+            for _ in 0..10 {
                 let leaf = child
-                    .add_child(Task::work(Completion::Indeterminate), 1.0)
+                    .add_child(leaf_task(), 1.0)
                     .expect("a group accepts children");
 
                 leaves.push(leaf);
+            }
+        }
+
+        (Arc::new(leaves), reporter, requester)
+    }
+
+    #[doc(hidden)]
+    pub fn make_shared_hierarchy() -> (Arc<Vec<Progress>>, Reporter, ActionRequester) {
+        let (root, reporter, requester) = Progress::new(Task::group(), Arc::new(NopObserver));
+
+        let mut groups = Vec::with_capacity(10);
+        let mut leaves = Vec::with_capacity(100);
+
+        for _ in 0..10 {
+            let group = root
+                .add_child(Task::group(), 1.0)
+                .expect("a group accepts children");
+
+            for _ in 0..10 {
+                let leaf = group
+                    .add_child(leaf_task(), 1.0)
+                    .expect("a group accepts children");
+
+                leaves.push(leaf);
+            }
+
+            groups.push(group);
+        }
+
+        for index in 0..groups.len() {
+            let next = &groups[(index + 1) % groups.len()];
+
+            for leaf in &leaves[index * 10..(index + 1) * 10] {
+                next.link(leaf, 1.0)
+                    .expect("a group links a leaf of the same session");
             }
         }
 
