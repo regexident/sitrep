@@ -316,3 +316,230 @@ mod records {
         assert_eq!(report.get(foreign.id()), None);
     }
 }
+
+mod capture {
+    use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::mpsc, thread, time::Duration};
+
+    use super::*;
+    use crate::{
+        sync_point::{self, SyncPoint},
+        ProgressId, TaskUpdate,
+    };
+
+    fn determinate(completed: usize, total: usize) -> Completion {
+        Completion::Determinate { completed, total }
+    }
+
+    fn work_kind(completed: usize, total: usize) -> TaskKind {
+        TaskKind::Work(determinate(completed, total))
+    }
+
+    fn link(child: ProgressId, weight: f64) -> Link {
+        Link { child, weight }
+    }
+
+    fn sorted_links(links: &[Link]) -> Vec<Link> {
+        let mut links = links.to_vec();
+
+        links.sort_by_key(|link| link.child);
+
+        links
+    }
+
+    #[test]
+    fn edits_after_capture_are_excluded_until_next_read() {
+        let (root, reporter) = new_group();
+        let child = root.add_child(Task::group(), 1.0).unwrap();
+        let leaf = child.add_child(Task::work(determinate(1, 2)), 1.0).unwrap();
+
+        let root_id = root.id();
+        let child_id = child.id();
+        let leaf_id = leaf.id();
+
+        let added = Rc::new(RefCell::new(Vec::new()));
+        let added_in_hook = Rc::clone(&added);
+        let mut edited = false;
+
+        let hook = {
+            let root = root.clone();
+            let child = child.clone();
+
+            sync_point::set_hook(move |point| {
+                if point != SyncPoint::TopologyReadReleased || edited {
+                    return;
+                }
+
+                edited = true;
+
+                let new_work = child
+                    .add_child(Task::work(Completion::Indeterminate), 1.0)
+                    .expect("a group accepts children");
+                let new_group = root
+                    .add_child(Task::group(), 2.0)
+                    .expect("a group accepts children");
+                added_in_hook.borrow_mut().extend([new_work, new_group]);
+            })
+        };
+
+        let first = reporter.report();
+
+        drop(hook);
+
+        let first_ids: HashSet<_> = first.nodes.keys().copied().collect();
+        let expected: HashSet<_> = [root_id, child_id, leaf_id].into_iter().collect();
+
+        assert_eq!(first_ids, expected);
+        assert_eq!(first.root().links, vec![link(child_id, 1.0)]);
+        assert_eq!(first.get(child_id).unwrap().links, vec![link(leaf_id, 1.0)]);
+
+        let added = added.borrow();
+        let new_work_id = added[0].id();
+        let new_group_id = added[1].id();
+
+        let second = reporter.report();
+        let second_ids: HashSet<_> = second.nodes.keys().copied().collect();
+        let expected: HashSet<_> = [root_id, child_id, leaf_id, new_work_id, new_group_id]
+            .into_iter()
+            .collect();
+
+        assert_eq!(second_ids, expected);
+        assert_eq!(
+            sorted_links(&second.get(child_id).unwrap().links),
+            vec![link(leaf_id, 1.0), link(new_work_id, 1.0)]
+        );
+    }
+
+    #[test]
+    fn edits_during_sampling_keep_records_and_aggregates_consistent() {
+        let (root, reporter) = new_group();
+        let x = root
+            .add_child(Task::work(determinate(0, 2)).label("x1"), 1.0)
+            .unwrap();
+        let y = root
+            .add_child(Task::work(determinate(0, 4)).label("y1"), 1.0)
+            .unwrap();
+
+        let x_id = x.id();
+        let y_id = y.id();
+
+        let mut hits = 0;
+        let x_in_hook = x.clone();
+        let y_in_hook = y.clone();
+
+        let hook = sync_point::set_hook(move |point| {
+            let SyncPoint::BeforeSample(id) = point else {
+                return;
+            };
+
+            if id != x_id && id != y_id {
+                return;
+            }
+
+            hits += 1;
+
+            if hits == 2 {
+                x_in_hook
+                    .update(
+                        TaskUpdate::new()
+                            .label(Some("x2".into()))
+                            .completion(determinate(2, 2)),
+                    )
+                    .unwrap();
+                y_in_hook
+                    .update(
+                        TaskUpdate::new()
+                            .label(Some("y2".into()))
+                            .completion(determinate(1, 4)),
+                    )
+                    .unwrap();
+            }
+        });
+
+        let report = reporter.report();
+
+        drop(hook);
+
+        let x_record = report.get(x_id).expect("expected X's record");
+        let y_record = report.get(y_id).expect("expected Y's record");
+
+        let x_old = x_record.label.as_deref() == Some("x1") && x_record.kind == work_kind(0, 2);
+        let x_new = x_record.label.as_deref() == Some("x2") && x_record.kind == work_kind(2, 2);
+        let y_old = y_record.label.as_deref() == Some("y1") && y_record.kind == work_kind(0, 4);
+        let y_new = y_record.label.as_deref() == Some("y2") && y_record.kind == work_kind(1, 4);
+
+        assert!(
+            (x_old && y_new) || (x_new && y_old),
+            "expected one old and one new record, got X: {x_record:?}, Y: {y_record:?}"
+        );
+
+        assert_eq!(
+            report.root().completed,
+            x_record.completed + y_record.completed
+        );
+        assert_eq!(report.root().total, x_record.total + y_record.total);
+
+        let expected_fraction = (x_record.fraction.unwrap() + y_record.fraction.unwrap()) / 2.0;
+
+        assert_fraction(report.root().fraction, expected_fraction);
+    }
+
+    #[test]
+    fn batch_edit_is_sampled_whole() {
+        let (x, reporter) = new_work(determinate(0, 5));
+
+        x.set_label(Some("old".into()));
+
+        let x_id = x.id();
+        let (edited_sender, edited_receiver) = mpsc::channel();
+        let (sampled_sender, sampled_receiver) = mpsc::channel();
+
+        let writer = thread::spawn(move || {
+            let _hook = sync_point::set_hook(move |point| {
+                if point == SyncPoint::NodeEditReleased(x_id) {
+                    edited_sender.send(()).unwrap();
+                    sampled_receiver
+                        .recv_timeout(Duration::from_secs(5))
+                        .expect("the reader did not sample within the timeout");
+                }
+            });
+
+            x.update(
+                TaskUpdate::new()
+                    .label(Some("new".into()))
+                    .completion(determinate(5, 5)),
+            )
+            .unwrap();
+        });
+
+        edited_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the edit did not finish within the timeout");
+
+        let report = reporter.report();
+
+        sampled_sender.send(()).unwrap();
+        writer.join().unwrap();
+
+        let record = report.root();
+
+        assert_eq!(record.label.as_deref(), Some("new"));
+        assert_eq!(record.kind, work_kind(5, 5));
+    }
+
+    #[test]
+    fn earlier_report_is_immutable() {
+        let (progress, reporter) = new_work(determinate(1, 4));
+
+        let first = reporter.report();
+
+        progress.set_completion(determinate(4, 4)).unwrap();
+        drop(progress);
+
+        assert_eq!(first.root().kind, work_kind(1, 4));
+        assert_fraction(first.root().fraction, 0.25);
+
+        let second = reporter.report();
+
+        assert_fraction(second.root().fraction, 1.0);
+    }
+}
