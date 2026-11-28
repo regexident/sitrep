@@ -6,7 +6,10 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
 };
 
 use parking_lot::{Mutex, RwLock};
@@ -39,7 +42,6 @@ pub(crate) struct Entry {
     /// The node's children and the weights of the edges to them.
     pub(crate) children: Vec<(ProgressId, f64)>,
     /// The identifiers of the node's parents.
-    #[allow(dead_code)]
     pub(crate) parents: Vec<ProgressId>,
 }
 
@@ -55,6 +57,8 @@ pub(crate) struct Node {
     id: ProgressId,
     /// Whether the node is a group, fixed at creation.
     group: bool,
+    /// The number of live progress handles for the node.
+    handles: AtomicUsize,
     /// The node's writable data.
     data: Mutex<NodeData>,
 }
@@ -216,6 +220,68 @@ impl Graph {
 
         Ok(true)
     }
+
+    /// Prunes `id` when nothing retains it.
+    ///
+    /// The removed nodes are dropped after the topology guard is released, so
+    /// a node's destructor never runs under the lock.
+    pub(crate) fn prune_unretained(&self, id: ProgressId) {
+        let pruned = {
+            let mut topology = self.topology.write();
+
+            self.prune_locked(&mut topology, id)
+        };
+
+        drop(pruned);
+    }
+
+    /// Removes `id` and every descendant the removal no longer retains.
+    ///
+    /// The caller holds the topology write guard. Removed entries are returned
+    /// so their nodes can be dropped after the guard is released.
+    fn prune_locked(&self, topology: &mut Topology, id: ProgressId) -> Vec<Arc<Node>> {
+        let mut pruned = Vec::new();
+        let mut pending = vec![id];
+
+        while let Some(id) = pending.pop() {
+            if self.is_retained(topology, id) {
+                continue;
+            }
+
+            let Some(entry) = topology.entries.remove(&id) else {
+                continue;
+            };
+
+            for (child, _) in &entry.children {
+                if let Some(child) = topology.entries.get_mut(child) {
+                    child.parents.retain(|parent| *parent != id);
+                }
+
+                pending.push(*child);
+            }
+
+            pruned.push(entry.node);
+        }
+
+        pruned
+    }
+
+    /// Returns whether `id` is retained by its root role, an incoming link, or
+    /// a live handle.
+    ///
+    /// The handle count is read under the caller's topology guard, so a handle
+    /// that still exists cannot be pruned by a concurrent unlink.
+    fn is_retained(&self, topology: &Topology, id: ProgressId) -> bool {
+        if id == self.root {
+            return true;
+        }
+
+        let Some(entry) = topology.entries.get(&id) else {
+            return false;
+        };
+
+        !entry.parents.is_empty() || entry.node.handle_count() > 0
+    }
 }
 
 /// Returns whether `target` is reachable from `from` through child edges.
@@ -241,13 +307,29 @@ fn reaches(topology: &Topology, from: ProgressId, target: ProgressId) -> bool {
 }
 
 impl Node {
-    /// Creates a node owning `task`.
+    /// Creates a node owning `task` with one live handle.
     fn new(task: Task) -> Arc<Self> {
         Arc::new(Self {
             id: ProgressId::new_unique(),
             group: task.kind == TaskKind::Group,
+            handles: AtomicUsize::new(1),
             data: Mutex::new(NodeData { task }),
         })
+    }
+
+    /// Registers one additional live handle for the node.
+    pub(crate) fn acquire_handle(&self) {
+        self.handles.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Releases one live handle and returns whether it was the last.
+    pub(crate) fn release_handle(&self) -> bool {
+        self.handles.fetch_sub(1, Ordering::AcqRel) == 1
+    }
+
+    /// Returns the number of live handles.
+    pub(crate) fn handle_count(&self) -> usize {
+        self.handles.load(Ordering::Acquire)
     }
 
     /// Returns the node's unique identifier.
