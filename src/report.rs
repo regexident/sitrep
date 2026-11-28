@@ -1,14 +1,14 @@
 //! A progress' report.
 
 use std::{
-    borrow::Cow,
+    borrow::{Borrow, Cow},
     collections::{HashMap, HashSet},
     fmt,
     sync::Arc,
 };
 
 use crate::{
-    action::ActionDescriptor,
+    action::{ActionDescriptor, ActionKind},
     graph::{Graph, Node, Topology},
     sync_point::{self, SyncPoint},
     task::{State, TaskKind},
@@ -98,6 +98,41 @@ pub struct NodeReport {
     pub links: Vec<Link>,
     /// The actions the node's task advertises.
     pub actions: Vec<ActionDescriptor>,
+}
+
+impl NodeReport {
+    /// Returns the action advertised for `kind`, if any.
+    ///
+    /// Actions match by slot: custom kinds with the same key match even when
+    /// their labels differ.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{ActionKind, NopObserver, Progress, Task};
+    ///
+    /// let (progress, reporter, _requester) =
+    ///     Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let id = progress.register_action(ActionKind::Cancel, || {});
+    ///
+    /// let report = reporter.report();
+    ///
+    /// assert_eq!(
+    ///     report.root().get_action(ActionKind::Cancel).unwrap().id,
+    ///     id
+    /// );
+    /// assert!(report.root().get_action(ActionKind::Pause).is_none());
+    /// ```
+    #[must_use]
+    pub fn get_action(&self, kind: impl Borrow<ActionKind>) -> Option<&ActionDescriptor> {
+        let kind = kind.borrow();
+
+        self.actions
+            .iter()
+            .find(|action| action.kind.same_slot(kind))
+    }
 }
 
 /// A weighted edge from a node to one of its children.
