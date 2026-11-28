@@ -2,7 +2,20 @@
 
 use std::{
     borrow::Cow,
-    sync::atomic::{AtomicUsize, Ordering},
+    collections::HashSet,
+    fmt,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Weak,
+    },
+};
+
+use crate::{
+    error::RequestError,
+    graph::Topology,
+    session::Session,
+    sync_point::{self, SyncPoint},
+    ProgressId,
 };
 
 /// The next identifier handed out to an action registration.
@@ -20,7 +33,8 @@ static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 ///
 /// use sitrep::{ActionKind, NopObserver, Progress, Task};
 ///
-/// let (progress, _reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+/// let (progress, _reporter, _requester) =
+///     Progress::new(Task::group(), Arc::new(NopObserver));
 ///
 /// let cancel = progress.register_action(ActionKind::Cancel, || {});
 /// let pause = progress.register_action(ActionKind::Pause, || {});
@@ -48,7 +62,8 @@ impl ActionId {
     ///
     /// use sitrep::{ActionKind, NopObserver, Progress, Task};
     ///
-    /// let (progress, _reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let (progress, _reporter, _requester) =
+    ///     Progress::new(Task::group(), Arc::new(NopObserver));
     /// let id = progress.register_action(ActionKind::Cancel, || {});
     ///
     /// println!("registered action {}", id.as_raw());
@@ -120,7 +135,8 @@ impl ActionKind {
 ///
 /// use sitrep::{ActionDescriptor, ActionKind, NopObserver, Progress, Task};
 ///
-/// let (progress, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+/// let (progress, reporter, _requester) =
+///     Progress::new(Task::group(), Arc::new(NopObserver));
 /// let id = progress.register_action(ActionKind::Cancel, || {});
 ///
 /// assert_eq!(
@@ -137,4 +153,139 @@ pub struct ActionDescriptor {
     pub id: ActionId,
     /// The action's kind.
     pub kind: ActionKind,
+}
+
+/// Requests registered actions of a progress tree.
+///
+/// A requester holds only a weak reference to its session, so it never keeps
+/// the progress tree or its observer alive. After the last progress handle
+/// drops, requests fail with [`RequestError::SessionClosed`].
+///
+/// Requests are usually built from identifiers and kinds carried by a
+/// [`crate::Report`], which may be stale by the time a frontend submits them.
+/// Admission therefore checks that the task is still reachable from the root
+/// and that the identifier still names a registration on that task.
+#[derive(Clone)]
+pub struct ActionRequester {
+    /// The session whose actions may be requested.
+    session: Weak<Session>,
+}
+
+impl ActionRequester {
+    /// Creates a requester for `session`.
+    pub(crate) fn new(session: Weak<Session>) -> Self {
+        Self { session }
+    }
+
+    /// Requests `action` on `task`.
+    ///
+    /// The handler runs synchronously on the calling thread, after every
+    /// library lock is released and after the request stops holding the
+    /// session. A handler may therefore re-enter the library. The handler runs
+    /// at most once, and only for the registration that was live when the
+    /// request was admitted.
+    ///
+    /// Dispatch never changes task state and never sends a hint. A handler
+    /// signals the worker, and the worker publishes any state change through
+    /// the ordinary update methods.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RequestError::SessionClosed`] when the progress session is
+    /// closed, [`RequestError::TaskUnavailable`] when `task` is not reachable
+    /// from the root, and [`RequestError::ActionUnavailable`] when `action` is
+    /// not registered on `task`.
+    ///
+    /// # Panics
+    ///
+    /// Propagates a panic from the handler.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::{
+    ///     atomic::{AtomicBool, Ordering},
+    ///     Arc,
+    /// };
+    ///
+    /// use sitrep::{ActionKind, NopObserver, Progress, Task};
+    ///
+    /// let (progress, _reporter, requester) =
+    ///     Progress::new(Task::group(), Arc::new(NopObserver));
+    ///
+    /// let cancelled = Arc::new(AtomicBool::new(false));
+    /// let flag = Arc::clone(&cancelled);
+    /// let id = progress.register_action(ActionKind::Cancel, move || {
+    ///     flag.store(true, Ordering::SeqCst);
+    /// });
+    ///
+    /// requester.request(progress.id(), id).unwrap();
+    ///
+    /// assert!(cancelled.load(Ordering::SeqCst));
+    /// ```
+    pub fn request(&self, task: ProgressId, action: ActionId) -> Result<(), RequestError> {
+        let session = self.session.upgrade().ok_or(RequestError::SessionClosed)?;
+
+        let handler = session.graph.read(|topology| {
+            let registry = session.registry.lock();
+
+            if !registry.open {
+                return Err(RequestError::SessionClosed);
+            }
+
+            if !reachable(topology, session.graph.root(), task) {
+                return Err(RequestError::TaskUnavailable);
+            }
+
+            match registry.handlers.get(&action) {
+                Some(registration) if registration.task == task => {
+                    Ok(Arc::clone(&registration.handler))
+                }
+                _ => Err(RequestError::ActionUnavailable),
+            }
+        })?;
+
+        drop(session);
+
+        sync_point::hit(SyncPoint::HandlerClaimed(action));
+
+        handler();
+
+        Ok(())
+    }
+}
+
+impl fmt::Debug for ActionRequester {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ActionRequester")
+    }
+}
+
+/// Returns whether `task` is reachable from `root` by walking parent edges.
+///
+/// A node stays in the topology while a handle or another parent retains it,
+/// so presence in the graph does not by itself make a task reachable.
+fn reachable(topology: &Topology, root: ProgressId, task: ProgressId) -> bool {
+    if !topology.entries.contains_key(&task) {
+        return false;
+    }
+
+    let mut seen = HashSet::new();
+    let mut pending = vec![task];
+
+    while let Some(id) = pending.pop() {
+        if id == root {
+            return true;
+        }
+
+        if !seen.insert(id) {
+            continue;
+        }
+
+        if let Some(entry) = topology.entries.get(&id) {
+            pending.extend(entry.parents.iter().copied());
+        }
+    }
+
+    false
 }

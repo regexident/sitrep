@@ -10,7 +10,7 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{observer::Observer, ActionId, ProgressId};
+use crate::{graph::Graph, observer::Observer, ActionId, ProgressId};
 
 /// A registered action handler bound to one task.
 pub(crate) struct Registration {
@@ -37,6 +37,8 @@ pub(crate) struct Registry {
 pub(crate) struct Session {
     /// The number of live progress handles in the session.
     writers: AtomicUsize,
+    /// The graph whose nodes may receive action requests.
+    pub(crate) graph: Arc<Graph>,
     /// The shared observer, present until the last writer drops.
     observer: Mutex<Option<Arc<dyn Observer>>>,
     /// The action registrations, present while the session is open.
@@ -45,9 +47,10 @@ pub(crate) struct Session {
 
 impl Session {
     /// Creates a session whose first writer is the calling handle.
-    pub(crate) fn new(observer: Arc<dyn Observer>) -> Arc<Self> {
+    pub(crate) fn new(observer: Arc<dyn Observer>, graph: Arc<Graph>) -> Arc<Self> {
         Arc::new(Self {
             writers: AtomicUsize::new(1),
+            graph,
             observer: Mutex::new(Some(observer)),
             registry: Mutex::new(Registry {
                 open: true,

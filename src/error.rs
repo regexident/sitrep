@@ -85,3 +85,39 @@ impl fmt::Display for GraphError {
 }
 
 impl std::error::Error for GraphError {}
+
+/// An error returned when an action request cannot be dispatched.
+///
+/// # Examples
+///
+/// ```
+/// use sitrep::RequestError;
+///
+/// assert_eq!(
+///     RequestError::TaskUnavailable.to_string(),
+///     "the task is not reachable from the root"
+/// );
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestError {
+    /// The progress session is closed.
+    SessionClosed,
+    /// The requested task is not reachable from the root.
+    TaskUnavailable,
+    /// The requested action is not registered on the task.
+    ActionUnavailable,
+}
+
+impl fmt::Display for RequestError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SessionClosed => formatter.write_str("the progress session is closed"),
+            Self::TaskUnavailable => formatter.write_str("the task is not reachable from the root"),
+            Self::ActionUnavailable => {
+                formatter.write_str("the action is not registered on the task")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RequestError {}
