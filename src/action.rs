@@ -289,3 +289,6 @@ fn reachable(topology: &Topology, root: ProgressId, task: ProgressId) -> bool {
 
     false
 }
+
+#[cfg(test)]
+mod tests;
