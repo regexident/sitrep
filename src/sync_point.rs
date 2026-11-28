@@ -1,6 +1,6 @@
 //! Thread-local sync points for observing lock-boundary interleavings.
 
-use crate::ProgressId;
+use crate::{ActionId, ProgressId};
 
 /// A boundary in library code where a test may force an interleaving.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -12,6 +12,8 @@ pub(crate) enum SyncPoint {
     BeforeSample(ProgressId),
     /// A node's data lock was just released after an edit.
     NodeEditReleased(ProgressId),
+    /// An action request claimed its handler and released every lock.
+    HandlerClaimed(ActionId),
 }
 
 /// Signals that library code reached `point`.

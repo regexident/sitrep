@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    action::{ActionDescriptor, ActionId, ActionKind},
+    action::{ActionDescriptor, ActionId, ActionKind, ActionRequester},
     error::{GraphError, UpdateError},
     graph::{Graph, Node},
     observer::Observer,
@@ -52,7 +52,8 @@ pub struct Progress {
 impl Progress {
     /// Creates a progress for `task` and starts a session with `observer`.
     ///
-    /// Returns the progress handle and a `Reporter` for the same tree.
+    /// Returns the progress handle, a `Reporter` for the same tree, and an
+    /// `ActionRequester` for the actions registered on the tree.
     ///
     /// # Examples
     ///
@@ -61,7 +62,7 @@ impl Progress {
     ///
     /// use sitrep::{Completion, NopObserver, Progress, Task};
     ///
-    /// let (progress, reporter) = Progress::new(
+    /// let (progress, reporter, _requester) = Progress::new(
     ///     Task::work(Completion::Indeterminate),
     ///     Arc::new(NopObserver),
     /// );
@@ -70,10 +71,11 @@ impl Progress {
     ///
     /// assert_eq!(reporter.report().root().label.as_deref(), Some("loading"));
     /// ```
-    pub fn new(task: Task, observer: Arc<dyn Observer>) -> (Self, Reporter) {
-        let session = Session::new(observer);
+    pub fn new(task: Task, observer: Arc<dyn Observer>) -> (Self, Reporter, ActionRequester) {
         let (graph, node) = Graph::new(task);
+        let session = Session::new(observer, Arc::clone(&graph));
         let reporter = Reporter::new(Arc::clone(&graph));
+        let requester = ActionRequester::new(Arc::downgrade(&session));
 
         let progress = Self {
             node,
@@ -81,7 +83,7 @@ impl Progress {
             session,
         };
 
-        (progress, reporter)
+        (progress, reporter, requester)
     }
 
     /// Adds `task` as a child reached by an edge of `weight`.
@@ -797,15 +799,17 @@ pub mod test_utils {
     }
 
     #[doc(hidden)]
-    pub fn make_stand_alone(observer: Option<Arc<dyn Observer>>) -> (Progress, Reporter) {
+    pub fn make_stand_alone(
+        observer: Option<Arc<dyn Observer>>,
+    ) -> (Progress, Reporter, ActionRequester) {
         let observer = observer.unwrap_or_else(|| Arc::new(NopObserver));
 
         Progress::new(Task::work(Completion::Indeterminate), observer)
     }
 
     #[doc(hidden)]
-    pub fn make_hierarchy() -> (Arc<Vec<Progress>>, Reporter) {
-        let (root, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    pub fn make_hierarchy() -> (Arc<Vec<Progress>>, Reporter, ActionRequester) {
+        let (root, reporter, requester) = Progress::new(Task::group(), Arc::new(NopObserver));
 
         let mut leaves = Vec::new();
 
@@ -823,7 +827,7 @@ pub mod test_utils {
             }
         }
 
-        (Arc::new(leaves), reporter)
+        (Arc::new(leaves), reporter, requester)
     }
 }
 

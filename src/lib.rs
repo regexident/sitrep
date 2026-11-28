@@ -16,8 +16,8 @@ mod task;
 mod test_support;
 
 pub use self::{
-    action::{ActionDescriptor, ActionId, ActionKind},
-    error::{GraphError, UpdateError},
+    action::{ActionDescriptor, ActionId, ActionKind, ActionRequester},
+    error::{GraphError, RequestError, UpdateError},
     observer::{NopObserver, Observer, StdMpscObserver},
     progress::{Progress, ProgressId},
     report::{Link, NodeReport, Report, Reporter},
