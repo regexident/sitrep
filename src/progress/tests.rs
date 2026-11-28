@@ -1223,6 +1223,41 @@ mod actions {
     }
 }
 
+mod fixtures {
+    use super::*;
+
+    fn assert_children(report: &crate::Report, expected_links: usize) {
+        for link in &report.root().links {
+            let child = report.get(link.child).expect("expected the child's record");
+
+            assert_eq!(child.links.len(), expected_links);
+        }
+    }
+
+    #[test]
+    fn hierarchy_shapes() {
+        let (leaves, reporter, _requester) = test_utils::make_hierarchy();
+        let report = reporter.report();
+
+        assert_eq!(leaves.len(), 100);
+        assert_eq!(report.nodes.len(), 111);
+        assert_eq!(report.root().links.len(), 10);
+        assert_eq!((report.root().completed, report.root().total), (0, 1000));
+
+        assert_children(&report, 10);
+
+        let (leaves, reporter, _requester) = test_utils::make_shared_hierarchy();
+        let report = reporter.report();
+
+        assert_eq!(leaves.len(), 100);
+        assert_eq!(report.nodes.len(), 111);
+        assert_eq!(report.root().links.len(), 10);
+        assert_eq!((report.root().completed, report.root().total), (0, 2000));
+
+        assert_children(&report, 20);
+    }
+}
+
 mod retention {
     use std::{collections::HashSet, sync::Arc};
 
