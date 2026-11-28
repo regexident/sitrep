@@ -15,7 +15,7 @@ use std::{
 use parking_lot::{Mutex, RwLock};
 
 use crate::{
-    action::ActionDescriptor,
+    action::{ActionDescriptor, ActionId, ActionKind},
     error::GraphError,
     sync_point::{self, SyncPoint},
     task::{Task, TaskKind},
@@ -404,6 +404,16 @@ impl Node {
         sync_point::hit(SyncPoint::NodeEditReleased(self.id));
 
         result
+    }
+
+    /// Returns the identifier of the action advertised for `kind`, if any.
+    pub(crate) fn find_action(&self, kind: &ActionKind) -> Option<ActionId> {
+        let data = self.data.lock();
+
+        data.actions
+            .iter()
+            .find(|action| action.kind.same_slot(kind))
+            .map(|action| action.id)
     }
 
     /// Clones the node's task and action descriptors under one data lock.

@@ -126,6 +126,55 @@ impl ActionKind {
     }
 }
 
+/// Selects the action a request targets.
+///
+/// A request can name a specific [`ActionId`] or an [`ActionKind`]. A kind is
+/// resolved against the task when the request is admitted, so it always targets
+/// the registration the task currently advertises for that kind.
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use sitrep::{ActionKind, ActionSelector, NopObserver, Progress, Task};
+///
+/// let (progress, _reporter, _requester) =
+///     Progress::new(Task::group(), Arc::new(NopObserver));
+/// let id = progress.register_action(ActionKind::Cancel, || {});
+///
+/// let by_id = ActionSelector::from(id);
+/// let by_kind = ActionSelector::from(ActionKind::Cancel);
+///
+/// assert!(matches!(by_id, ActionSelector::Id(_)));
+/// assert!(matches!(by_kind, ActionSelector::Kind(ActionKind::Cancel)));
+/// ```
+#[derive(Clone, Eq, PartialEq, Hash, Debug)]
+pub enum ActionSelector {
+    /// A specific registration identifier.
+    Id(ActionId),
+    /// The registration the task currently advertises for this kind.
+    Kind(ActionKind),
+}
+
+impl From<ActionId> for ActionSelector {
+    fn from(id: ActionId) -> Self {
+        Self::Id(id)
+    }
+}
+
+impl From<ActionKind> for ActionSelector {
+    fn from(kind: ActionKind) -> Self {
+        Self::Kind(kind)
+    }
+}
+
+impl From<&ActionKind> for ActionSelector {
+    fn from(kind: &ActionKind) -> Self {
+        Self::Kind(kind.clone())
+    }
+}
+
 /// A task action and the identifier of its registration.
 ///
 /// # Examples
@@ -161,10 +210,11 @@ pub struct ActionDescriptor {
 /// the progress tree or its observer alive. After the last progress handle
 /// drops, requests fail with [`RequestError::SessionClosed`].
 ///
-/// Requests are usually built from identifiers and kinds carried by a
-/// [`crate::Report`], which may be stale by the time a frontend submits them.
-/// Admission therefore checks that the task is still reachable from the root
-/// and that the identifier still names a registration on that task.
+/// Requests name either a specific registration by identifier or an action kind
+/// that is resolved against the task on admission. A [`crate::Report`] may be
+/// stale by the time a frontend submits a request, so admission checks that the
+/// task is still reachable from the root and that the selected action is still
+/// registered on that task.
 #[derive(Clone)]
 pub struct ActionRequester {
     /// The session whose actions may be requested.
@@ -178,6 +228,11 @@ impl ActionRequester {
     }
 
     /// Requests `action` on `task`.
+    ///
+    /// `action` may be an [`ActionId`], targeting that registration exactly, or
+    /// an [`ActionKind`], targeting whatever registration the task advertises
+    /// for that kind when the request is admitted. Both are accepted through
+    /// [`ActionSelector`].
     ///
     /// The handler runs synchronously on the calling thread, after every
     /// library lock is released and after the request stops holding the
@@ -194,7 +249,7 @@ impl ActionRequester {
     /// Returns [`RequestError::SessionClosed`] when the progress session is
     /// closed, [`RequestError::TaskUnavailable`] when `task` is not reachable
     /// from the root, and [`RequestError::ActionUnavailable`] when `action` is
-    /// not registered on `task`.
+    /// not registered on `task` or the task does not advertise that kind.
     ///
     /// # Panics
     ///
@@ -204,7 +259,7 @@ impl ActionRequester {
     ///
     /// ```
     /// use std::sync::{
-    ///     atomic::{AtomicBool, Ordering},
+    ///     atomic::{AtomicUsize, Ordering},
     ///     Arc,
     /// };
     ///
@@ -213,23 +268,29 @@ impl ActionRequester {
     /// let (progress, _reporter, requester) =
     ///     Progress::new(Task::group(), Arc::new(NopObserver));
     ///
-    /// let cancelled = Arc::new(AtomicBool::new(false));
-    /// let flag = Arc::clone(&cancelled);
+    /// let calls = Arc::new(AtomicUsize::new(0));
+    /// let count = Arc::clone(&calls);
     /// let id = progress.register_action(ActionKind::Cancel, move || {
-    ///     flag.store(true, Ordering::SeqCst);
+    ///     count.fetch_add(1, Ordering::SeqCst);
     /// });
     ///
     /// requester.request(progress.id(), id).unwrap();
+    /// requester.request(progress.id(), ActionKind::Cancel).unwrap();
     ///
-    /// assert!(cancelled.load(Ordering::SeqCst));
+    /// assert_eq!(calls.load(Ordering::SeqCst), 2);
     /// ```
-    pub fn request(&self, task: ProgressId, action: ActionId) -> Result<(), RequestError> {
+    pub fn request(
+        &self,
+        task: ProgressId,
+        action: impl Into<ActionSelector>,
+    ) -> Result<(), RequestError> {
+        let selector = action.into();
         let session = self.session.upgrade().ok_or(RequestError::SessionClosed)?;
 
-        let handler = session.graph.read(|topology| {
-            let registry = session.registry.lock();
+        let (handler, action) = session.graph.read(|topology| {
+            let open = session.registry.lock().open;
 
-            if !registry.open {
+            if !open {
                 return Err(RequestError::SessionClosed);
             }
 
@@ -237,9 +298,24 @@ impl ActionRequester {
                 return Err(RequestError::TaskUnavailable);
             }
 
+            let action = match &selector {
+                ActionSelector::Id(id) => *id,
+                ActionSelector::Kind(kind) => topology
+                    .entries
+                    .get(&task)
+                    .and_then(|entry| entry.node.find_action(kind))
+                    .ok_or(RequestError::ActionUnavailable)?,
+            };
+
+            let registry = session.registry.lock();
+
+            if !registry.open {
+                return Err(RequestError::SessionClosed);
+            }
+
             match registry.handlers.get(&action) {
                 Some(registration) if registration.task == task => {
-                    Ok(Arc::clone(&registration.handler))
+                    Ok((Arc::clone(&registration.handler), action))
                 }
                 _ => Err(RequestError::ActionUnavailable),
             }

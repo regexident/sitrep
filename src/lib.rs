@@ -221,7 +221,7 @@ mod task;
 mod test_support;
 
 pub use self::{
-    action::{ActionDescriptor, ActionId, ActionKind, ActionRequester},
+    action::{ActionDescriptor, ActionId, ActionKind, ActionRequester, ActionSelector},
     error::{GraphError, RequestError, UpdateError},
     observer::{NopObserver, Observer, StdMpscObserver},
     progress::{Progress, ProgressId},
