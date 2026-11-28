@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::{
+    action::ActionDescriptor,
     graph::{Graph, Node, Topology},
     sync_point::{self, SyncPoint},
     task::{State, TaskKind},
@@ -95,6 +96,8 @@ pub struct NodeReport {
     pub fraction: Option<f64>,
     /// The weighted edges from the node to its children.
     pub links: Vec<Link>,
+    /// The actions the node's task advertises.
+    pub actions: Vec<ActionDescriptor>,
 }
 
 /// A weighted edge from a node to one of its children.
@@ -183,7 +186,7 @@ impl Reporter {
 
             sync_point::hit(SyncPoint::BeforeSample(id));
 
-            let task = captured.node.sample();
+            let (task, actions) = captured.node.sample();
 
             let mut completed: usize = 0;
             let mut total: usize = 0;
@@ -221,6 +224,7 @@ impl Reporter {
                     total,
                     fraction,
                     links,
+                    actions,
                 },
             );
         }
