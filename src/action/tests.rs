@@ -131,6 +131,78 @@ mod routing {
     }
 
     #[test]
+    fn kind_requests_route_to_the_current_registration() {
+        let fixture = fixture();
+        let hints = fixture.observer.count();
+
+        assert_eq!(
+            fixture
+                .requester
+                .request(fixture.x.id(), ActionKind::Cancel),
+            Ok(())
+        );
+        assert_eq!(
+            fixture.requester.request(fixture.y.id(), ActionKind::Pause),
+            Ok(())
+        );
+        assert_eq!(
+            fixture.requester.request(
+                fixture.y.id(),
+                ActionKind::Custom {
+                    key: "retry".into(),
+                    label: "A different label".into(),
+                },
+            ),
+            Ok(())
+        );
+
+        let tags: Vec<_> = fixture.tags.try_iter().collect();
+
+        assert_eq!(tags, vec!["x-cancel", "y-pause", "y-retry"]);
+        assert_eq!(fixture.tags.try_recv(), Err(TryRecvError::Empty));
+
+        let report = fixture.reporter.report();
+
+        for id in [fixture.r.id(), fixture.x.id(), fixture.y.id()] {
+            assert_eq!(report.get(id).unwrap().state, State::Running);
+        }
+
+        assert_eq!(fixture.observer.count(), hints);
+    }
+
+    #[test]
+    fn kind_request_uses_the_current_registration() {
+        let (sender, tags) = mpsc::channel();
+        let (_observer, erased_observer) = HintCounter::new();
+        let (r, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let x = r.add_child(work(), 1.0).unwrap();
+
+        x.register_action(ActionKind::Cancel, tagged(&sender, "old"));
+        let new_id = x.register_action(ActionKind::Cancel, tagged(&sender, "new"));
+
+        assert_eq!(requester.request(x.id(), ActionKind::Cancel), Ok(()));
+        assert_eq!(tags.try_recv(), Ok("new"));
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+
+        assert_eq!(requester.request(x.id(), new_id), Ok(()));
+        assert_eq!(tags.try_recv(), Ok("new"));
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn missing_kind_is_rejected() {
+        let fixture = fixture();
+
+        let error = fixture
+            .requester
+            .request(fixture.x.id(), ActionKind::Pause)
+            .unwrap_err();
+
+        assert_eq!(error, RequestError::ActionUnavailable);
+        assert_eq!(fixture.tags.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
     fn mismatched_ids_are_rejected() {
         let fixture = fixture();
 
