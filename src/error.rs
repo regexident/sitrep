@@ -48,6 +48,16 @@ pub enum GraphError {
     NotAGroup,
     /// A link weight was not finite or not strictly positive.
     InvalidWeight,
+    /// The linked task belongs to another progress session.
+    ForeignNode,
+    /// A task was linked to itself.
+    SelfLink,
+    /// The root task was linked as a child.
+    RootLink,
+    /// The link already exists.
+    DuplicateLink,
+    /// The link would create a cycle.
+    Cycle,
 }
 
 impl fmt::Display for GraphError {
@@ -57,6 +67,13 @@ impl fmt::Display for GraphError {
             Self::InvalidWeight => {
                 formatter.write_str("link weight must be finite and strictly positive")
             }
+            Self::ForeignNode => {
+                formatter.write_str("the task belongs to another progress session")
+            }
+            Self::SelfLink => formatter.write_str("a task cannot link to itself"),
+            Self::RootLink => formatter.write_str("the root task cannot be linked as a child"),
+            Self::DuplicateLink => formatter.write_str("the link already exists"),
+            Self::Cycle => formatter.write_str("the link would create a cycle"),
         }
     }
 }

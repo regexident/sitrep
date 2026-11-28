@@ -4,11 +4,15 @@
 //! is never locked while the topology lock is held, and an observer never runs
 //! under either lock.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use parking_lot::{Mutex, RwLock};
 
 use crate::{
+    error::GraphError,
     sync_point::{self, SyncPoint},
     task::{Task, TaskKind},
     ProgressId,
@@ -130,6 +134,75 @@ impl Graph {
 
         child
     }
+
+    /// Links `child` under `parent` by an edge of `weight`.
+    ///
+    /// Validation and insertion happen under one topology write guard, so two
+    /// opposing links cannot both be accepted.
+    pub(crate) fn link(
+        &self,
+        parent: ProgressId,
+        child: ProgressId,
+        weight: f64,
+    ) -> Result<(), GraphError> {
+        let mut topology = self.topology.write();
+
+        if child == self.root {
+            return Err(GraphError::RootLink);
+        }
+
+        let parent_children = &topology
+            .entries
+            .get(&parent)
+            .expect("a handle always refers to a node in its graph")
+            .children;
+
+        if parent_children.iter().any(|(id, _)| *id == child) {
+            return Err(GraphError::DuplicateLink);
+        }
+
+        if reaches(&topology, child, parent) {
+            return Err(GraphError::Cycle);
+        }
+
+        topology
+            .entries
+            .get_mut(&parent)
+            .expect("a handle always refers to a node in its graph")
+            .children
+            .push((child, weight));
+
+        topology
+            .entries
+            .get_mut(&child)
+            .expect("a link target is a node in the graph")
+            .parents
+            .push(parent);
+
+        Ok(())
+    }
+}
+
+/// Returns whether `target` is reachable from `from` through child edges.
+fn reaches(topology: &Topology, from: ProgressId, target: ProgressId) -> bool {
+    let mut seen = HashSet::new();
+    let mut stack = vec![from];
+
+    while let Some(id) = stack.pop() {
+        if id == target {
+            return true;
+        }
+
+        if !seen.insert(id) {
+            continue;
+        }
+
+        if let Some(entry) = topology.entries.get(&id) {
+            stack.extend(entry.children.iter().map(|(child, _)| *child));
+        }
+    }
+
+    false
 }
 
 impl Node {

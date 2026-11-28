@@ -136,6 +136,73 @@ impl Progress {
         Ok(child)
     }
 
+    /// Links `child` under this progress by an edge of `weight`.
+    ///
+    /// The child may already belong to another group in the same session.
+    /// Linking sends one hint after the graph changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphError::NotAGroup`] when `self` is a work task,
+    /// [`GraphError::InvalidWeight`] unless `weight` is finite and strictly
+    /// positive, [`GraphError::ForeignNode`] when `child` belongs to another
+    /// session, [`GraphError::SelfLink`] when `child` is `self`,
+    /// [`GraphError::RootLink`] when `child` is the root,
+    /// [`GraphError::DuplicateLink`] when the link already exists, and
+    /// [`GraphError::Cycle`] when the link would create a cycle. A rejected
+    /// call changes nothing and sends no hint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (root, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let left = root.add_child(Task::group(), 1.0).unwrap();
+    /// let right = root.add_child(Task::group(), 1.0).unwrap();
+    /// let work = left
+    ///     .add_child(
+    ///         Task::work(Completion::Determinate {
+    ///             completed: 1,
+    ///             total: 2,
+    ///         }),
+    ///         1.0,
+    ///     )
+    ///     .unwrap();
+    ///
+    /// right.link(&work, 3.0).unwrap();
+    ///
+    /// assert_eq!(
+    ///     reporter.report().get(right.id()).unwrap().links[0].weight,
+    ///     3.0
+    /// );
+    /// ```
+    pub fn link(&self, child: &Progress, weight: f64) -> Result<(), GraphError> {
+        if !self.node.is_group() {
+            return Err(GraphError::NotAGroup);
+        }
+
+        if !(weight.is_finite() && weight > 0.0) {
+            return Err(GraphError::InvalidWeight);
+        }
+
+        if !Arc::ptr_eq(&self.graph, &child.graph) {
+            return Err(GraphError::ForeignNode);
+        }
+
+        if self.node.id() == child.node.id() {
+            return Err(GraphError::SelfLink);
+        }
+
+        self.graph.link(self.node.id(), child.node.id(), weight)?;
+
+        self.session.notify();
+
+        Ok(())
+    }
+
     /// Returns the associated unique ID.
     pub fn id(&self) -> ProgressId {
         self.node.id()
