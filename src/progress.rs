@@ -203,6 +203,50 @@ impl Progress {
         Ok(())
     }
 
+    /// Sets the weight of the link from this progress to `child`.
+    ///
+    /// An unchanged weight is a no-op and sends no hint.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphError::NotAGroup`] when `self` is a work task,
+    /// [`GraphError::InvalidWeight`] unless `weight` is finite and strictly
+    /// positive, [`GraphError::UnknownNode`] when `child` is not in this
+    /// session, and [`GraphError::MissingLink`] when no link to `child`
+    /// exists. A rejected call changes nothing and sends no hint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (group, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let child = group
+    ///     .add_child(Task::work(Completion::Indeterminate), 1.0)
+    ///     .unwrap();
+    ///
+    /// group.set_link_weight(child.id(), 2.0).unwrap();
+    ///
+    /// assert_eq!(reporter.report().root().links[0].weight, 2.0);
+    /// ```
+    pub fn set_link_weight(&self, child: ProgressId, weight: f64) -> Result<(), GraphError> {
+        if !self.node.is_group() {
+            return Err(GraphError::NotAGroup);
+        }
+
+        if !(weight.is_finite() && weight > 0.0) {
+            return Err(GraphError::InvalidWeight);
+        }
+
+        if self.graph.set_link_weight(self.node.id(), child, weight)? {
+            self.session.notify();
+        }
+
+        Ok(())
+    }
+
     /// Returns the associated unique ID.
     pub fn id(&self) -> ProgressId {
         self.node.id()

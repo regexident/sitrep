@@ -950,4 +950,59 @@ mod links {
         assert!(g1_to_g2 ^ g2_to_g1);
     }
 
+    #[test]
+    fn set_link_weight_updates_fraction() {
+        let fixture = fixture();
+        let hints = fixture.observer.count();
+
+        fixture.b.set_link_weight(fixture.y.id(), 1.0).unwrap();
+
+        let report = fixture.reporter.report();
+
+        assert_fraction(report.get(fixture.b.id()).unwrap().fraction, 0.65);
+        assert_fraction(report.root().fraction, 0.5625);
+        assert_eq!(fixture.observer.count(), hints + 1);
+
+        assert_eq!(fixture.b.set_link_weight(fixture.y.id(), 1.0), Ok(()));
+        assert_eq!(fixture.observer.count(), hints + 1);
+    }
+
+    #[test]
+    fn set_link_weight_errors() {
+        let fixture = fixture();
+
+        let (other, _other_reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+        let o = other
+            .add_child(Task::work(Completion::Indeterminate), 1.0)
+            .unwrap();
+
+        let before = fixture.reporter.report();
+        let hints = fixture.observer.count();
+
+        let error = fixture.x.set_link_weight(fixture.y.id(), 1.0).unwrap_err();
+
+        assert_eq!(error, GraphError::NotAGroup);
+        assert_eq!(error.to_string(), "only group tasks can have children");
+
+        let error = fixture.b.set_link_weight(fixture.y.id(), -2.0).unwrap_err();
+
+        assert_eq!(error, GraphError::InvalidWeight);
+        assert_eq!(
+            error.to_string(),
+            "link weight must be finite and strictly positive"
+        );
+
+        let error = fixture.a.set_link_weight(o.id(), 1.0).unwrap_err();
+
+        assert_eq!(error, GraphError::UnknownNode);
+        assert_eq!(error.to_string(), "no such task in this progress session");
+
+        let error = fixture.a.set_link_weight(fixture.y.id(), 1.0).unwrap_err();
+
+        assert_eq!(error, GraphError::MissingLink);
+        assert_eq!(error.to_string(), "no such link");
+
+        assert_eq!(fixture.reporter.report(), before);
+        assert_eq!(fixture.observer.count(), hints);
+    }
 }
