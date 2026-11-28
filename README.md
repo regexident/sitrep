@@ -12,59 +12,77 @@ Frontend-agnostic progress reporting.
 ## Usage
 
 ```rust
-use std::{sync::{mpsc, Arc}, thread, time::Duration};
+use std::{sync::Arc, thread, time::Duration};
 
-use sitrep::{
-    Event, MessageEvent, Progress, DetachmentEvent, Reporter, StdMpscObserver, Task, UpdateEvent,
-};
+use sitrep::{Completion, Progress, StdMpscObserver, Task};
 
 fn main() {
-    let (sender, receiver) = mpsc::channel();
-    let observer = Arc::new(StdMpscObserver::from(sender));
+    let (observer, receiver) = StdMpscObserver::channel();
 
-    let (progress, reporter) = Progress::new(Task::default(), observer);
+    let (root, reporter, _requester) = Progress::new(Task::group(), Arc::new(observer));
 
-    // The sending end of the progress report:
-    let worker_handle = thread::spawn(move || {
-        progress.set_label(Some("Crunching numbers ...".into()));
+    let child = root
+        .add_child(
+            Task::work(Completion::Determinate {
+                completed: 0,
+                total: 100,
+            }),
+            1.0,
+        )
+        .unwrap();
 
-        let total = 100;
-        progress.set_total(total);
+    // Only the worker's handle remains. When the worker drops it, the session
+    // closes and the hint channel disconnects, which ends the reader loop.
+    drop(root);
 
-        for completed in 1..=total {
-            thread::sleep(Duration::from_millis(100));
+    let worker = thread::spawn(move || {
+        for _ in 0..100 {
+            thread::sleep(Duration::from_millis(10));
 
-            progress.set_completed(completed);
+            child.increment_completed().unwrap();
         }
     });
 
-    // The receiving end of the progress report:
-    let reporter_handle = thread::spawn(move || {
-        while let Ok(event) = receiver.recv() {
-            let Event::Update(UpdateEvent { id }) = event else {
-                continue;
-            };
+    // Read, render, then wait for the next hint.
+    let mut report = reporter.report();
+    loop {
+        println!(
+            "{fraction}%",
+            fraction = 100.0 * report.root().fraction.unwrap_or(0.0)
+        );
 
-            // The reporter is only available as long as
-            // the corresponding progress is alive, too:
-            let Some(reporter) = reporter.upgrade() else {
-                break;
-            };
-
-            println!("{:#?}", reporter.report());
+        if receiver.recv().is_err() {
+            break;
         }
-    });
 
-    worker_handle.join().unwrap();
-    reporter_handle.join().unwrap();
+        report = reporter.report();
+    }
+
+    worker.join().unwrap();
 }
 ```
 
-See the [examples](examples/) directory for more examples.
+The [examples](examples/) directory contains complete programs:
+
+- [`report_flat.rs`](examples/report_flat.rs): one work task updated from a
+  worker thread.
+- [`report_nested.rs`](examples/report_nested.rs): a group of sequential work
+  tasks.
+- [`shared_download.rs`](examples/shared_download.rs): one work node linked
+  under two weighted groups.
+- [`cancel_action.rs`](examples/cancel_action.rs): a cancel action signalled
+  through an atomic flag.
 
 ## Documentation
 
 Please refer to the documentation on [docs.rs](https://docs.rs/sitrep).
+
+## Minimum supported Rust version
+
+The minimum supported Rust version is Rust 1.72.
+
+The committed `Cargo.lock` is checked with `cargo +1.72.0 check --lib --locked`.
+That resolution uses `parking_lot` 0.12.5 and `tracing` 0.1.44.
 
 ## Contributing
 
@@ -77,4 +95,4 @@ We use [SemVer](http://semver.org/) for versioning. For the versions available, 
 
 ## License
 
-This project is licensed under the [**MPL-2.0**](https://www.tldrlegal.com/l/mpl-2.0) – see the [LICENSE.md](LICENSE.md) file for details.
+This project is licensed under the [**MPL-2.0**](https://www.tldrlegal.com/l/mpl-2.0) - see the [LICENSE.md](LICENSE.md) file for details.
