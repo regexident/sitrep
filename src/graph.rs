@@ -221,6 +221,52 @@ impl Graph {
         Ok(true)
     }
 
+    /// Removes the link from `parent` to `child` and prunes what the removal
+    /// no longer retains.
+    ///
+    /// Returns whether the link existed and the removed nodes. The caller drops
+    /// the removed nodes after the topology guard is released. A missing child
+    /// is rejected; a missing link is not an error.
+    pub(crate) fn unlink(
+        &self,
+        parent: ProgressId,
+        child: ProgressId,
+    ) -> Result<(bool, Vec<Arc<Node>>), GraphError> {
+        let mut topology = self.topology.write();
+
+        if !topology.entries.contains_key(&child) {
+            return Err(GraphError::UnknownNode);
+        }
+
+        {
+            let parent_entry = topology
+                .entries
+                .get_mut(&parent)
+                .expect("a handle always refers to a node in its graph");
+
+            let Some(position) = parent_entry
+                .children
+                .iter()
+                .position(|(id, _)| *id == child)
+            else {
+                return Ok((false, Vec::new()));
+            };
+
+            parent_entry.children.remove(position);
+        }
+
+        topology
+            .entries
+            .get_mut(&child)
+            .expect("a checked child is a node in the graph")
+            .parents
+            .retain(|id| *id != parent);
+
+        let pruned = self.prune_locked(&mut topology, child);
+
+        Ok((true, pruned))
+    }
+
     /// Prunes `id` when nothing retains it.
     ///
     /// The removed nodes are dropped after the topology guard is released, so

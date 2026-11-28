@@ -248,6 +248,55 @@ impl Progress {
         Ok(())
     }
 
+    /// Removes the link from this progress to `child`.
+    ///
+    /// A task that loses its last incoming link stays in the graph while a
+    /// handle keeps it alive, and can be linked again by the same identifier.
+    /// A task left with no incoming link and no live handle is removed, along
+    /// with any descendants the removal no longer retains. Removing the link
+    /// leaves the child's own links untouched. A successful call sends one
+    /// hint.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`GraphError::NotAGroup`] when `self` is a work task, and
+    /// [`GraphError::UnknownNode`] when `child` is not in this session. An
+    /// absent link is a no-op. A rejected call changes nothing and sends no
+    /// hint.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (root, reporter) = Progress::new(Task::group(), Arc::new(NopObserver));
+    ///
+    /// let child = root
+    ///     .add_child(Task::work(Completion::Indeterminate), 1.0)
+    ///     .unwrap();
+    ///
+    /// root.unlink(child.id()).unwrap();
+    ///
+    /// assert!(reporter.report().root().links.is_empty());
+    /// ```
+    pub fn unlink(&self, child: ProgressId) -> Result<(), GraphError> {
+        if !self.node.is_group() {
+            return Err(GraphError::NotAGroup);
+        }
+
+        let (changed, pruned) = self.graph.unlink(self.node.id(), child)?;
+
+        drop(pruned);
+
+        if changed {
+            self.session.notify();
+        }
+
+        Ok(())
+    }
+
     /// Returns the associated unique ID.
     pub fn id(&self) -> ProgressId {
         self.node.id()
