@@ -486,19 +486,10 @@ mod capture {
             .get(second_id)
             .expect("expected the second task's record");
 
-        let first_old =
-            first_record.label.as_deref() == Some("x1") && first_record.kind == work_kind(0, 2);
-        let first_new =
-            first_record.label.as_deref() == Some("x2") && first_record.kind == work_kind(2, 2);
-        let second_old =
-            second_record.label.as_deref() == Some("y1") && second_record.kind == work_kind(0, 4);
-        let second_new =
-            second_record.label.as_deref() == Some("y2") && second_record.kind == work_kind(1, 4);
-
-        assert!(
-            (first_old && second_new) || (first_new && second_old),
-            "expected one old and one new record, got X: {first_record:?}, Y: {second_record:?}"
-        );
+        assert_eq!(first_record.label.as_deref(), Some("x1"));
+        assert_eq!(first_record.kind, work_kind(0, 2));
+        assert_eq!(second_record.label.as_deref(), Some("y2"));
+        assert_eq!(second_record.kind, work_kind(1, 4));
 
         assert_eq!(
             report.root().completed,
