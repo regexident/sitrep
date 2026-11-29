@@ -1276,6 +1276,48 @@ mod retention {
     }
 
     #[test]
+    fn clone_keeps_unlinked_task_alive_after_original_drops() {
+        let fixture = shared_graph();
+
+        fixture.left.unlink(fixture.shared.id()).unwrap();
+        fixture.right.unlink(fixture.shared.id()).unwrap();
+
+        let clone = fixture.shared.clone();
+        let probe = Arc::downgrade(&fixture.shared.node);
+        let shared_id = fixture.shared.id();
+
+        drop(fixture.shared);
+
+        assert!(probe.upgrade().is_some());
+        assert_eq!(clone.set_completion(determinate(7, 10)), Ok(()));
+        assert_eq!(fixture.left.link(&clone, 2.0), Ok(()));
+
+        let report = fixture.reporter.report();
+
+        assert_eq!(
+            report
+                .get(shared_id)
+                .expect("expected the shared task's record")
+                .kind,
+            TaskKind::Work(determinate(7, 10))
+        );
+        assert_eq!(
+            report.get(fixture.left.id()).unwrap().links,
+            vec![Link {
+                child: shared_id,
+                weight: 2.0,
+            }]
+        );
+
+        assert_eq!(fixture.left.unlink(shared_id), Ok(()));
+
+        drop(clone);
+
+        assert!(probe.upgrade().is_none());
+        assert_eq!(fixture.left.unlink(shared_id), Err(GraphError::UnknownNode));
+    }
+
+    #[test]
     fn pruning_cascades_and_respects_retention() {
         let (_observer, erased_observer) = HintCounter::new();
         let (root, reporter, _requester) = Progress::new(Task::group(), erased_observer);
