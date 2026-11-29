@@ -27,7 +27,7 @@ Please make sure to add your changes to the appropriate categories:
 - Added `TaskUpdate` for batched task edits and `Progress::set_completion()`.
 - Added `Progress::add_child(task, weight)` for weighted child links on group tasks.
 - Added `UpdateError` (`NotWork`) and `GraphError` (`NotAGroup` & `InvalidWeight`).
-- Added the `Report::kind` field, exposing the reported task's `TaskKind`.
+- Added the `NodeReport::kind` field, exposing the reported task's `TaskKind`.
 - Added `NodeReport`, the record of a single node, and `Link`, a weighted edge from a node to one of its children.
 - Added `Report::nodes`, `Report::root()` and `Report::get()`, exposing a report's flat records keyed by `ProgressId`.
 - Added `Progress::link(&Progress, weight)` for linking an existing task under an additional group in the same session, enabling shared tasks. Invalid parents, weights, sessions, self-links, root links, duplicate links and cycles are rejected with the new `GraphError` variants `ForeignNode`, `SelfLink`, `RootLink`, `DuplicateLink` & `Cycle`. Rejected calls change nothing and send no hint.
@@ -53,7 +53,7 @@ Please make sure to add your changes to the appropriate categories:
 - Changed `Progress` setters and `update()` to notify the observer only when a value actually changes.
 - Changed `Progress`'s `Debug` output to only include `id`.
 - Changed the observer lifecycle: the observer is released when the last `Progress` handle drops, and notifications are delivered after internal locks are released, so observers may re-enter the progress tree.
-- Changed `Report::fraction` from `f64` to `Option<f64>`; it is `None` when the total is unknown.
+- Changed the per-node `fraction`, exposed as `NodeReport::fraction`, from `f64` to `Option<f64>`; it is `None` when the total is unknown.
 - Changed group reports to aggregate their children's fractions as a weighted mean, using the weights passed to `Progress::add_child()`.
 - Changed `Report` from a tree of nested `subreports` to a flat map of `NodeReport` records; children are now referenced through each record's `links`.
 - Changed `Reporter::report()` to capture the node topology once, so children added while a report is built appear only in the next report.
@@ -90,8 +90,8 @@ Please make sure to add your changes to the appropriate categories:
 - Removed progress tree introspection through `Progress::parent()`, `Progress::children()` & `Progress::child()`.
 - Removed `Progress` getters `label()`, `completed()`, `total()` & `state()`; read these values from `Report` instead.
 - Removed the `Task` fields `completed` and `total`, the `Task::completed()` and `Task::total()` builder methods, and `Task`'s `Default` implementation; use `Task::work()` with a `Completion` instead.
-- Removed the `Report::is_indeterminate` field; check `Report::fraction` for `None` instead.
-- Removed the per-node fields `progress_id`, `label`, `state`, `kind`, `completed`, `total`, `fraction` & `subreports` from `Report`; read them from a `NodeReport` obtained through `Report::root()` or `Report::get()`.
+- Removed the `Report::is_indeterminate` field; check `NodeReport::fraction` for `None` instead.
+- Removed the per-node fields `progress_id`, `label`, `state`, `completed`, `total`, `fraction` & `subreports` from `Report`; read them from a `NodeReport` obtained through `Report::root()` or `Report::get()`.
 
 ### Fixed
 
