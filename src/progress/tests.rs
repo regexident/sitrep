@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::observer::NopObserver;
+use crate::task::TaskKind;
 use crate::test_support::{assert_fraction, determinate, shared_graph, sorted_links, HintCounter};
 
 #[test]

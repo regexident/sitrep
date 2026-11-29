@@ -16,7 +16,7 @@ use crate::{
     report::Reporter,
     session::{Handler, Session},
     sync_point::{self, SyncPoint},
-    task::{Completion, State, Task, TaskKind, TaskUpdate},
+    task::{Completion, State, Task, TaskUpdate},
 };
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
@@ -482,13 +482,7 @@ impl Progress {
     pub fn set_label(&self, label: impl Into<Option<Cow<'static, str>>>) {
         let label = label.into();
 
-        let changed = self.node.edit(|data| {
-            let changed = data.task.label != label;
-
-            data.task.label = label;
-
-            changed
-        });
+        let changed = self.node.edit(|data| data.task.replace_label(label));
 
         if changed {
             self.session.notify();
@@ -657,13 +651,7 @@ impl Progress {
     /// assert_eq!(reporter.report().root().state, State::Paused);
     /// ```
     pub fn set_state(&self, state: State) {
-        let changed = self.node.edit(|data| {
-            let changed = data.task.state != state;
-
-            data.task.state = state;
-
-            changed
-        });
+        let changed = self.node.edit(|data| data.task.replace_state(state));
 
         if changed {
             self.session.notify();
@@ -674,19 +662,7 @@ impl Progress {
         &self,
         change: impl FnOnce(Completion) -> Completion,
     ) -> Result<(), UpdateError> {
-        let changed = self.node.edit(|data| {
-            let completion = match data.task.kind {
-                TaskKind::Work(completion) => completion,
-                TaskKind::Group => return Err(UpdateError::NotWork),
-            };
-
-            let next = change(completion);
-            let changed = next != completion;
-
-            data.task.kind = TaskKind::Work(next);
-
-            Ok(changed)
-        })?;
+        let changed = self.node.edit(|data| data.task.change_completion(change))?;
 
         if changed {
             self.session.notify();

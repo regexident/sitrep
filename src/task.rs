@@ -266,21 +266,64 @@ impl Task {
         let mut changed = false;
 
         if let Some(label) = update.label {
-            changed |= self.label != label;
-            self.label = label;
+            changed |= self.replace_label(label);
         }
 
         if let Some(completion) = update.completion {
-            let kind = TaskKind::Work(completion);
-
-            changed |= self.kind != kind;
-            self.kind = kind;
+            changed |= self.change_completion(|_| completion)?;
         }
 
         if let Some(state) = update.state {
-            changed |= self.state != state;
-            self.state = state;
+            changed |= self.replace_state(state);
         }
+
+        Ok(changed)
+    }
+
+    /// Replaces the task's label with `label`.
+    ///
+    /// Returns whether the label changed.
+    pub(crate) fn replace_label(&mut self, label: Option<Cow<'static, str>>) -> bool {
+        let changed = self.label != label;
+
+        self.label = label;
+
+        changed
+    }
+
+    /// Replaces the task's state with `state`.
+    ///
+    /// Returns whether the state changed.
+    pub(crate) fn replace_state(&mut self, state: State) -> bool {
+        let changed = self.state != state;
+
+        self.state = state;
+
+        changed
+    }
+
+    /// Replaces a work task's completion with the result of `change`.
+    ///
+    /// `change` receives the current completion. Returns whether the
+    /// completion changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UpdateError::NotWork`] when the task is a group, in which
+    /// case the task is left unchanged and `change` is not called.
+    pub(crate) fn change_completion(
+        &mut self,
+        change: impl FnOnce(Completion) -> Completion,
+    ) -> Result<bool, UpdateError> {
+        let completion = match self.kind {
+            TaskKind::Work(completion) => completion,
+            TaskKind::Group => return Err(UpdateError::NotWork),
+        };
+
+        let next = change(completion);
+        let changed = next != completion;
+
+        self.kind = TaskKind::Work(next);
 
         Ok(changed)
     }
