@@ -9,17 +9,9 @@ use std::{
 
 use crate::{
     observer::{Observer, StdMpscObserver},
+    test_support::assert_fraction,
     ActionDescriptor, ActionKind, Completion, Progress, RequestError, State, Task, TaskKind,
 };
-
-fn assert_fraction(actual: Option<f64>, expected: f64) {
-    let actual = actual.expect("expected a fraction");
-
-    assert!(
-        (actual - expected).abs() <= 1e-12,
-        "expected {expected}, got {actual}"
-    );
-}
 
 #[test]
 fn queued_hint_survives_writer_shutdown() {

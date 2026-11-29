@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::test_support::HintCounter;
+use crate::test_support::{assert_fraction, determinate, sorted_links, HintCounter};
 
 struct NopObserver;
 
@@ -365,15 +365,6 @@ mod concurrent {
 mod typed_updates {
     use super::*;
 
-    fn assert_fraction(actual: Option<f64>, expected: f64) {
-        let actual = actual.expect("expected a fraction");
-
-        assert!(
-            (actual - expected).abs() <= 1e-12,
-            "expected {expected}, got {actual}"
-        );
-    }
-
     #[test]
     fn update_applies_all_fields_with_one_hint() {
         let (observer, erased_observer) = HintCounter::new();
@@ -725,10 +716,6 @@ mod links {
         y: Progress,
     }
 
-    fn determinate(completed: usize, total: usize) -> Completion {
-        Completion::Determinate { completed, total }
-    }
-
     fn fixture() -> Fixture {
         let (observer, erased_observer) = HintCounter::new();
         let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
@@ -751,23 +738,6 @@ mod links {
             x,
             y,
         }
-    }
-
-    fn assert_fraction(actual: Option<f64>, expected: f64) {
-        let actual = actual.expect("expected a fraction");
-
-        assert!(
-            (actual - expected).abs() <= 1e-12,
-            "expected {expected}, got {actual}"
-        );
-    }
-
-    fn sorted_links(links: &[Link]) -> Vec<Link> {
-        let mut links = links.to_vec();
-
-        links.sort_by_key(|link| link.child);
-
-        links
     }
 
     #[test]
@@ -1272,10 +1242,6 @@ mod retention {
         b: Progress,
         x: Progress,
         y: Progress,
-    }
-
-    fn determinate(completed: usize, total: usize) -> Completion {
-        Completion::Determinate { completed, total }
     }
 
     fn fixture() -> Fixture {
