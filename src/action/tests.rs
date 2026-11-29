@@ -490,6 +490,139 @@ mod admission {
         );
     }
 
+    /// A request running on its own thread that pauses after admission.
+    struct PausedRequest {
+        worker: thread::JoinHandle<Result<(), RequestError>>,
+        resume: mpsc::Sender<()>,
+        claimed: mpsc::Receiver<()>,
+    }
+
+    /// Spawns `requester.request(task, action)` and returns once the request
+    /// released its topology read and waits for `resume`.
+    fn spawn_paused_request(
+        requester: &ActionRequester,
+        task: ProgressId,
+        action: ActionId,
+    ) -> PausedRequest {
+        let (admitted_sender, admitted_receiver) = mpsc::channel();
+        let (resume_sender, resume_receiver) = mpsc::channel::<()>();
+        let (claimed_sender, claimed_receiver) = mpsc::channel();
+        let requester = requester.clone();
+
+        let worker = thread::spawn(move || {
+            let mut paused = false;
+
+            let _hook = sync_point::set_hook(move |point| {
+                if point != SyncPoint::TopologyReadReleased || paused {
+                    return;
+                }
+
+                paused = true;
+
+                admitted_sender.send(()).unwrap();
+
+                resume_receiver
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("the request was not resumed within the timeout");
+            });
+
+            let result = requester.request(task, action);
+
+            claimed_sender.send(()).unwrap();
+
+            result
+        });
+
+        admitted_receiver
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the request was not admitted within the timeout");
+
+        PausedRequest {
+            worker,
+            resume: resume_sender,
+            claimed: claimed_receiver,
+        }
+    }
+
+    /// Installs a hook that sends `resume` once pruned nodes left the topology
+    /// and waits for `claimed` before their registrations are retired.
+    fn claim_before_retire(
+        resume: mpsc::Sender<()>,
+        claimed: mpsc::Receiver<()>,
+    ) -> sync_point::HookGuard {
+        sync_point::set_hook(move |point| {
+            if point != SyncPoint::NodesPruned {
+                return;
+            }
+
+            resume.send(()).unwrap();
+
+            claimed
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the request did not finish its claim within the timeout");
+        })
+    }
+
+    #[test]
+    fn task_pruned_by_unlink_before_retire_rejects_action() {
+        let (sender, tags) = mpsc::channel();
+        let (_observer, erased_observer) = HintCounter::new();
+        let (root, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let task = root.add_child(work(), 1.0).unwrap();
+        let id = task.register_action(ActionKind::Cancel, tagged(&sender, "task"));
+        let task_id = task.id();
+
+        drop(task);
+
+        let PausedRequest {
+            worker,
+            resume,
+            claimed,
+        } = spawn_paused_request(&requester, task_id, id);
+        let hook = claim_before_retire(resume, claimed);
+
+        root.unlink(task_id).unwrap();
+
+        drop(hook);
+
+        assert_eq!(worker.join().unwrap(), Err(RequestError::ActionUnavailable));
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+        assert_eq!(
+            requester.request(task_id, id),
+            Err(RequestError::TaskUnavailable)
+        );
+    }
+
+    #[test]
+    fn task_pruned_by_last_handle_drop_before_retire_rejects_action() {
+        let (sender, tags) = mpsc::channel();
+        let (_observer, erased_observer) = HintCounter::new();
+        let (root, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let task = root.add_child(work(), 1.0).unwrap();
+        let id = task.register_action(ActionKind::Cancel, tagged(&sender, "task"));
+        let task_id = task.id();
+
+        let PausedRequest {
+            worker,
+            resume,
+            claimed,
+        } = spawn_paused_request(&requester, task_id, id);
+
+        root.unlink(task_id).unwrap();
+
+        let hook = claim_before_retire(resume, claimed);
+
+        drop(task);
+        drop(hook);
+
+        assert_eq!(worker.join().unwrap(), Err(RequestError::ActionUnavailable));
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+        assert_eq!(
+            requester.request(task_id, id),
+            Err(RequestError::TaskUnavailable)
+        );
+    }
+
     #[test]
     fn closed_session_outranks_missing_task_and_blocks_claim() {
         let (sender, tags) = mpsc::channel();

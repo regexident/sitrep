@@ -15,6 +15,7 @@ use crate::{
     observer::Observer,
     report::Reporter,
     session::{Handler, Session},
+    sync_point::{self, SyncPoint},
     task::{Completion, State, Task, TaskKind, TaskUpdate},
 };
 
@@ -704,6 +705,8 @@ impl Progress {
         if pruned.is_empty() {
             return Vec::new();
         }
+
+        sync_point::hit(SyncPoint::NodesPruned);
 
         let tasks: Vec<ProgressId> = pruned.iter().map(|node| node.id()).collect();
 
