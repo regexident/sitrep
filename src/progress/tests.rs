@@ -1,12 +1,7 @@
 use super::*;
 
+use crate::observer::NopObserver;
 use crate::test_support::{assert_fraction, determinate, shared_graph, sorted_links, HintCounter};
-
-struct NopObserver;
-
-impl Observer for NopObserver {
-    fn notify(&self) {}
-}
 
 #[test]
 fn id_monotonically_increments() {
