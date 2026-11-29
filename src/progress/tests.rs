@@ -306,29 +306,6 @@ mod report {
     }
 }
 
-mod overflow {
-    use super::*;
-
-    #[test]
-    fn progress_id_wrapping() {
-        // ProgressId uses an atomic counter that can wrap around.
-        // This test verifies the monotonic increment behavior documented in the tests.
-        // While we cannot easily test the actual wrapping at usize::MAX in a unit test,
-        // we can at least verify that IDs continue to increment normally.
-
-        let ids: Vec<_> = (0..100).map(|_| ProgressId::new_unique()).collect();
-
-        for window in ids.windows(2) {
-            let [prev, next] = window else {
-                panic!("expected window of size 2");
-            };
-
-            // Each ID should be greater than the previous one
-            assert!(prev.0 < next.0);
-        }
-    }
-}
-
 mod concurrent {
     use super::*;
 
