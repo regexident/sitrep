@@ -422,6 +422,75 @@ mod admission {
     }
 
     #[test]
+    fn kind_request_claims_replacement_registered_after_admission() {
+        let (sender, tags) = mpsc::channel();
+        let (_observer, erased_observer) = HintCounter::new();
+        let (root, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let task = root.add_child(work(), 1.0).unwrap();
+
+        task.register_action(ActionKind::Cancel, tagged(&sender, "old"));
+
+        let task_in_hook = task.clone();
+        let sender_in_hook = sender.clone();
+        let mut replaced = false;
+
+        let hook = sync_point::set_hook(move |point| {
+            if point != SyncPoint::TopologyReadReleased || replaced {
+                return;
+            }
+
+            replaced = true;
+
+            task_in_hook.register_action(ActionKind::Cancel, tagged(&sender_in_hook, "new"));
+        });
+
+        assert_eq!(requester.request(task.id(), ActionKind::Cancel), Ok(()));
+
+        drop(hook);
+
+        assert_eq!(tags.try_recv(), Ok("new"));
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn task_pruned_after_admission_rejects_action() {
+        let (sender, tags) = mpsc::channel();
+        let (_observer, erased_observer) = HintCounter::new();
+        let (root, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let task = root.add_child(work(), 1.0).unwrap();
+        let id = task.register_action(ActionKind::Cancel, tagged(&sender, "task"));
+        let task_id = task.id();
+
+        let root_in_hook = root.clone();
+        let mut task_in_hook = Some(task);
+
+        let hook = sync_point::set_hook(move |point| {
+            if point != SyncPoint::TopologyReadReleased {
+                return;
+            }
+
+            if let Some(task) = task_in_hook.take() {
+                root_in_hook.unlink(task_id).unwrap();
+
+                drop(task);
+            }
+        });
+
+        assert_eq!(
+            requester.request(task_id, id),
+            Err(RequestError::ActionUnavailable)
+        );
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+
+        drop(hook);
+
+        assert_eq!(
+            requester.request(task_id, id),
+            Err(RequestError::TaskUnavailable)
+        );
+    }
+
+    #[test]
     fn closing_during_in_flight_handler() {
         let (started_sender, started_receiver) = mpsc::channel();
         let (release_sender, release_receiver) = mpsc::channel();
