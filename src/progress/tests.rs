@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::test_support::{assert_fraction, determinate, sorted_links, HintCounter};
+use crate::test_support::{assert_fraction, determinate, shared_graph, sorted_links, HintCounter};
 
 struct NopObserver;
 
@@ -706,71 +706,37 @@ mod links {
 
     use super::*;
 
-    struct Fixture {
-        observer: Arc<HintCounter>,
-        reporter: Reporter,
-        r: Progress,
-        a: Progress,
-        b: Progress,
-        x: Progress,
-        y: Progress,
-    }
-
-    fn fixture() -> Fixture {
-        let (observer, erased_observer) = HintCounter::new();
-        let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
-
-        let a = r.add_child(Task::group(), 1.0).unwrap();
-        let b = r.add_child(Task::group(), 3.0).unwrap();
-
-        let x = a.add_child(Task::work(determinate(3, 10)), 1.0).unwrap();
-
-        b.link(&x, 1.0).unwrap();
-
-        let y = b.add_child(Task::work(determinate(1, 1)), 3.0).unwrap();
-
-        Fixture {
-            observer,
-            reporter,
-            r,
-            a,
-            b,
-            x,
-            y,
-        }
-    }
-
     #[test]
     fn shared_work_matches_weighted_example() {
-        let fixture = fixture();
+        let fixture = shared_graph();
         let report = fixture.reporter.report();
 
         let ids: HashSet<_> = report.nodes.keys().copied().collect();
         let expected: HashSet<_> = [
-            fixture.r.id(),
-            fixture.a.id(),
-            fixture.b.id(),
-            fixture.x.id(),
-            fixture.y.id(),
+            fixture.root.id(),
+            fixture.left.id(),
+            fixture.right.id(),
+            fixture.shared.id(),
+            fixture.cover.id(),
         ]
         .into_iter()
         .collect();
 
         assert_eq!(ids, expected);
 
-        let a = report.get(fixture.a.id()).expect("expected A's record");
+        let a = report.get(fixture.left.id()).expect("expected A's record");
 
         assert_eq!((a.completed, a.total), (3, 10));
         assert_fraction(a.fraction, 0.3);
         assert_eq!(
             a.links,
             vec![Link {
-                child: fixture.x.id(),
+                child: fixture.shared.id(),
                 weight: 1.0,
             }]
         );
 
-        let b = report.get(fixture.b.id()).expect("expected B's record");
+        let b = report.get(fixture.right.id()).expect("expected B's record");
 
         assert_eq!((b.completed, b.total), (4, 11));
         assert_fraction(b.fraction, 0.825);
@@ -778,11 +744,11 @@ mod links {
             sorted_links(&b.links),
             vec![
                 Link {
-                    child: fixture.x.id(),
+                    child: fixture.shared.id(),
                     weight: 1.0,
                 },
                 Link {
-                    child: fixture.y.id(),
+                    child: fixture.cover.id(),
                     weight: 3.0,
                 },
             ]
@@ -796,11 +762,11 @@ mod links {
             sorted_links(&root.links),
             vec![
                 Link {
-                    child: fixture.a.id(),
+                    child: fixture.left.id(),
                     weight: 1.0,
                 },
                 Link {
-                    child: fixture.b.id(),
+                    child: fixture.right.id(),
                     weight: 3.0,
                 },
             ]
@@ -809,8 +775,8 @@ mod links {
 
     #[test]
     fn invalid_links_leave_graph_unchanged() {
-        let fixture = fixture();
-        let c = fixture.a.add_child(Task::group(), 1.0).unwrap();
+        let fixture = shared_graph();
+        let c = fixture.left.add_child(Task::group(), 1.0).unwrap();
 
         let (other, _other_reporter, _requester) =
             Progress::new(Task::group(), Arc::new(NopObserver));
@@ -821,13 +787,13 @@ mod links {
         let before = fixture.reporter.report();
         let hints = fixture.observer.count();
 
-        let error = fixture.x.link(&fixture.y, 1.0).unwrap_err();
+        let error = fixture.shared.link(&fixture.cover, 1.0).unwrap_err();
 
         assert_eq!(error, GraphError::NotAGroup);
         assert_eq!(error.to_string(), "only group tasks can have children");
 
         for weight in [0.0, f64::NAN, f64::INFINITY] {
-            let error = fixture.a.link(&fixture.y, weight).unwrap_err();
+            let error = fixture.left.link(&fixture.cover, weight).unwrap_err();
 
             assert_eq!(error, GraphError::InvalidWeight);
             assert_eq!(
@@ -836,7 +802,7 @@ mod links {
             );
         }
 
-        let error = fixture.a.link(&o, 1.0).unwrap_err();
+        let error = fixture.left.link(&o, 1.0).unwrap_err();
 
         assert_eq!(error, GraphError::ForeignNode);
         assert_eq!(
@@ -844,12 +810,12 @@ mod links {
             "the task belongs to another progress session"
         );
 
-        let error = fixture.a.link(&fixture.a, 1.0).unwrap_err();
+        let error = fixture.left.link(&fixture.left, 1.0).unwrap_err();
 
         assert_eq!(error, GraphError::SelfLink);
         assert_eq!(error.to_string(), "a task cannot link to itself");
 
-        let error = fixture.a.link(&fixture.r, 1.0).unwrap_err();
+        let error = fixture.left.link(&fixture.root, 1.0).unwrap_err();
 
         assert_eq!(error, GraphError::RootLink);
         assert_eq!(
@@ -857,12 +823,12 @@ mod links {
             "the root task cannot be linked as a child"
         );
 
-        let error = fixture.b.link(&fixture.x, 1.0).unwrap_err();
+        let error = fixture.right.link(&fixture.shared, 1.0).unwrap_err();
 
         assert_eq!(error, GraphError::DuplicateLink);
         assert_eq!(error.to_string(), "the link already exists");
 
-        let error = c.link(&fixture.a, 1.0).unwrap_err();
+        let error = c.link(&fixture.left, 1.0).unwrap_err();
 
         assert_eq!(error, GraphError::Cycle);
         assert_eq!(error.to_string(), "the link would create a cycle");
@@ -924,24 +890,30 @@ mod links {
 
     #[test]
     fn set_link_weight_updates_fraction() {
-        let fixture = fixture();
+        let fixture = shared_graph();
         let hints = fixture.observer.count();
 
-        fixture.b.set_link_weight(fixture.y.id(), 1.0).unwrap();
+        fixture
+            .right
+            .set_link_weight(fixture.cover.id(), 1.0)
+            .unwrap();
 
         let report = fixture.reporter.report();
 
-        assert_fraction(report.get(fixture.b.id()).unwrap().fraction, 0.65);
+        assert_fraction(report.get(fixture.right.id()).unwrap().fraction, 0.65);
         assert_fraction(report.root().fraction, 0.5625);
         assert_eq!(fixture.observer.count(), hints + 1);
 
-        assert_eq!(fixture.b.set_link_weight(fixture.y.id(), 1.0), Ok(()));
+        assert_eq!(
+            fixture.right.set_link_weight(fixture.cover.id(), 1.0),
+            Ok(())
+        );
         assert_eq!(fixture.observer.count(), hints + 1);
     }
 
     #[test]
     fn set_link_weight_errors() {
-        let fixture = fixture();
+        let fixture = shared_graph();
 
         let (other, _other_reporter, _requester) =
             Progress::new(Task::group(), Arc::new(NopObserver));
@@ -952,12 +924,18 @@ mod links {
         let before = fixture.reporter.report();
         let hints = fixture.observer.count();
 
-        let error = fixture.x.set_link_weight(fixture.y.id(), 1.0).unwrap_err();
+        let error = fixture
+            .shared
+            .set_link_weight(fixture.cover.id(), 1.0)
+            .unwrap_err();
 
         assert_eq!(error, GraphError::NotAGroup);
         assert_eq!(error.to_string(), "only group tasks can have children");
 
-        let error = fixture.b.set_link_weight(fixture.y.id(), -2.0).unwrap_err();
+        let error = fixture
+            .right
+            .set_link_weight(fixture.cover.id(), -2.0)
+            .unwrap_err();
 
         assert_eq!(error, GraphError::InvalidWeight);
         assert_eq!(
@@ -965,12 +943,15 @@ mod links {
             "link weight must be finite and strictly positive"
         );
 
-        let error = fixture.a.set_link_weight(o.id(), 1.0).unwrap_err();
+        let error = fixture.left.set_link_weight(o.id(), 1.0).unwrap_err();
 
         assert_eq!(error, GraphError::UnknownNode);
         assert_eq!(error.to_string(), "no such task in this progress session");
 
-        let error = fixture.a.set_link_weight(fixture.y.id(), 1.0).unwrap_err();
+        let error = fixture
+            .left
+            .set_link_weight(fixture.cover.id(), 1.0)
+            .unwrap_err();
 
         assert_eq!(error, GraphError::MissingLink);
         assert_eq!(error.to_string(), "no such link");
