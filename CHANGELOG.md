@@ -95,7 +95,7 @@ Please make sure to add your changes to the appropriate categories:
 
 ### Fixed
 
-- n/a
+- Fixed identifier allocation for `ProgressId` and `ActionId` to panic once the identifier space is exhausted instead of wrapping and reissuing an identifier that may still be in use.
 
 ### Performance
 

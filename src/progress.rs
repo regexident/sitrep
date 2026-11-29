@@ -21,13 +21,28 @@ use crate::{
 
 static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
+/// Allocates the next identifier from `counter`.
+///
+/// # Panics
+///
+/// Panics with `identifier space exhausted` when `counter` is `usize::MAX`,
+/// leaving it unchanged, so an identifier is never issued twice.
+// `fetch_update` is deprecated in favor of `try_update`, which is newer than
+// the crate's minimum supported Rust version.
+#[allow(deprecated)]
+pub(crate) fn allocate_id(counter: &AtomicUsize) -> usize {
+    counter
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .unwrap_or_else(|_| panic!("identifier space exhausted"))
+}
+
 /// A progress' unique identifier.
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug)]
 pub struct ProgressId(pub(crate) usize);
 
 impl ProgressId {
     pub(crate) fn new_unique() -> Self {
-        Self(NEXT_ID.fetch_add(1, Ordering::Relaxed))
+        Self(allocate_id(&NEXT_ID))
     }
 
     /// Returns the raw internal identifier value.
@@ -53,6 +68,11 @@ impl Progress {
     ///
     /// Returns the progress handle, a `Reporter` for the same graph, and an
     /// `ActionRequester` for the actions registered on the graph.
+    ///
+    /// # Panics
+    ///
+    /// Panics when every [`ProgressId`] value has been allocated in the
+    /// process.
     ///
     /// # Examples
     ///
@@ -90,6 +110,11 @@ impl Progress {
     /// Returns [`GraphError::NotAGroup`] when `self` is a work task, and
     /// [`GraphError::InvalidWeight`] unless `weight` is finite and strictly
     /// positive. A rejected call changes nothing and sends no hint.
+    ///
+    /// # Panics
+    ///
+    /// Panics when every [`ProgressId`] value has been allocated in the
+    /// process.
     ///
     /// # Examples
     ///
@@ -298,6 +323,11 @@ impl Progress {
     /// session therefore never releases the handler, so prefer signalling
     /// through an `Arc<AtomicBool>` or a channel sender shared with the
     /// frontend.
+    ///
+    /// # Panics
+    ///
+    /// Panics when every [`ActionId`] value has been allocated in the
+    /// process.
     ///
     /// # Examples
     ///

@@ -3,10 +3,7 @@
 use std::{
     borrow::Cow,
     fmt,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc, Weak,
-    },
+    sync::{atomic::AtomicUsize, Arc, Weak},
 };
 
 use parking_lot::Mutex;
@@ -14,6 +11,7 @@ use parking_lot::Mutex;
 use crate::{
     error::RequestError,
     graph::Node,
+    progress::allocate_id,
     session::{Dispatch, Handler, Registry},
     sync_point::{self, SyncPoint},
     ProgressId,
@@ -48,7 +46,7 @@ pub struct ActionId(pub(crate) usize);
 impl ActionId {
     /// Allocates an identifier that no other registration has used.
     pub(crate) fn new_unique() -> Self {
-        Self(NEXT_ID.fetch_add(1, Ordering::Relaxed))
+        Self(allocate_id(&NEXT_ID))
     }
 
     /// Returns the raw internal identifier value.
