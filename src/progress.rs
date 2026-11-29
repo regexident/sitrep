@@ -37,6 +37,24 @@ pub(crate) fn allocate_id(counter: &AtomicUsize) -> usize {
 }
 
 /// A progress' unique identifier.
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use sitrep::{Completion, NopObserver, Progress, Task};
+///
+/// let (root, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
+/// let child = root
+///     .add_child(Task::work(Completion::Indeterminate), 1.0)
+///     .unwrap();
+///
+/// let report = reporter.report();
+///
+/// assert_eq!(report.root, root.id());
+/// assert_eq!(report.get(child.id()).unwrap().id, child.id());
+/// ```
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash, Debug)]
 pub struct ProgressId(pub(crate) usize);
 
@@ -46,6 +64,24 @@ impl ProgressId {
     }
 
     /// Returns the raw internal identifier value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (root, _reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
+    /// let first = root
+    ///     .add_child(Task::work(Completion::Indeterminate), 1.0)
+    ///     .unwrap();
+    /// let second = root
+    ///     .add_child(Task::work(Completion::Indeterminate), 1.0)
+    ///     .unwrap();
+    ///
+    /// assert_ne!(first.id().as_raw(), second.id().as_raw());
+    /// ```
     pub fn as_raw(&self) -> usize {
         self.0
     }
@@ -56,6 +92,25 @@ impl ProgressId {
 /// Cloning a handle registers another writer in the progress' session and
 /// keeps the node in its graph. The session releases its observer when the
 /// last writer drops.
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use sitrep::{Completion, NopObserver, Progress, Task};
+///
+/// let (progress, reporter, _requester) = Progress::new(
+///     Task::work(Completion::Indeterminate),
+///     Arc::new(NopObserver),
+/// );
+/// let clone = progress.clone();
+///
+/// clone.set_label(Some("shared".into()));
+///
+/// assert_eq!(clone.id(), progress.id());
+/// assert_eq!(reporter.report().root().label.as_deref(), Some("shared"));
+/// ```
 pub struct Progress {
     /// The node written through this handle.
     node: Arc<Node>,
@@ -66,8 +121,8 @@ pub struct Progress {
 impl Progress {
     /// Creates a progress for `task` and starts a session with `observer`.
     ///
-    /// Returns the progress handle, a `Reporter` for the same graph, and an
-    /// `ActionRequester` for the actions registered on the graph.
+    /// Returns the progress handle, a [`Reporter`] for the same graph, and an
+    /// [`ActionRequester`] for the actions registered on the graph.
     ///
     /// # Panics
     ///
@@ -433,6 +488,21 @@ impl Progress {
     }
 
     /// Returns the associated unique ID.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use sitrep::{Completion, NopObserver, Progress, Task};
+    ///
+    /// let (progress, reporter, _requester) = Progress::new(
+    ///     Task::work(Completion::Indeterminate),
+    ///     Arc::new(NopObserver),
+    /// );
+    ///
+    /// assert_eq!(reporter.report().root, progress.id());
+    /// ```
     pub fn id(&self) -> ProgressId {
         self.node.id()
     }
