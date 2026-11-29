@@ -1,8 +1,8 @@
 //! A session's node graph.
 //!
-//! Lock order: topology, then node data, then the session registry. Node data
-//! is never locked while the topology lock is held, and an observer never runs
-//! under either lock.
+//! Lock order: the topology lock is never held while node data or the session
+//! registry is locked, and node data is locked before the session registry. An
+//! observer never runs under any of these locks.
 
 use std::{
     collections::{HashMap, HashSet},

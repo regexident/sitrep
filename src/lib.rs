@@ -205,10 +205,10 @@
 //! The library never calls user code while holding one of its locks. Observer
 //! notifications run, action handlers run, and removed handlers drop only after
 //! every library lock is released, so an observer or handler may re-enter the
-//! library without deadlocking. Locks are taken in a fixed order: topology,
-//! then node data, then the session registry. Node data is never locked while
-//! the topology lock is held. Writers of the same node serialize on its data
-//! lock; unrelated nodes proceed in parallel.
+//! library without deadlocking. The topology lock is never held while node data
+//! or the session registry is locked, and node data is locked before the
+//! session registry when both are held. Writers of the same node serialize on
+//! its data lock; unrelated nodes proceed in parallel.
 
 mod action;
 mod error;
