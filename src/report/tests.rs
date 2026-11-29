@@ -1,5 +1,6 @@
 use crate::{
-    test_support::HintCounter, ActionKind, Completion, Link, Progress, Reporter, Task, TaskKind,
+    test_support::{assert_fraction, determinate, sorted_links, HintCounter},
+    ActionKind, Completion, Link, Progress, Reporter, Task, TaskKind,
 };
 
 fn new_work(completion: Completion) -> (Progress, Reporter) {
@@ -14,15 +15,6 @@ fn new_group() -> (Progress, Reporter) {
     let (progress, reporter, _requester) = Progress::new(Task::group(), observer);
 
     (progress, reporter)
-}
-
-fn assert_fraction(actual: Option<f64>, expected: f64) {
-    let actual = actual.expect("expected a fraction");
-
-    assert!(
-        (actual - expected).abs() <= 1e-12,
-        "expected {expected}, got {actual}"
-    );
 }
 
 mod aggregation {
@@ -231,14 +223,6 @@ mod records {
 
     use super::*;
 
-    fn sorted_links(links: &[Link]) -> Vec<Link> {
-        let mut links = links.to_vec();
-
-        links.sort_by_key(|link| link.child);
-
-        links
-    }
-
     #[test]
     fn one_record_per_task_with_weighted_links() {
         let (root, reporter) = new_group();
@@ -374,24 +358,12 @@ mod capture {
         ProgressId, TaskUpdate,
     };
 
-    fn determinate(completed: usize, total: usize) -> Completion {
-        Completion::Determinate { completed, total }
-    }
-
     fn work_kind(completed: usize, total: usize) -> TaskKind {
         TaskKind::Work(determinate(completed, total))
     }
 
     fn link(child: ProgressId, weight: f64) -> Link {
         Link { child, weight }
-    }
-
-    fn sorted_links(links: &[Link]) -> Vec<Link> {
-        let mut links = links.to_vec();
-
-        links.sort_by_key(|link| link.child);
-
-        links
     }
 
     #[test]
