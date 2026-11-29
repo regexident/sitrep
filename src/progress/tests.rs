@@ -17,6 +17,24 @@ fn id_monotonically_increments() {
     }
 }
 
+#[test]
+fn allocate_id_refuses_to_wrap() {
+    let counter = AtomicUsize::new(usize::MAX - 1);
+
+    assert_eq!(allocate_id(&counter), usize::MAX - 1);
+
+    let panic = std::panic::catch_unwind(|| allocate_id(&counter))
+        .expect_err("allocating past usize::MAX panics");
+
+    assert_eq!(
+        *panic
+            .downcast_ref::<&str>()
+            .expect("the panic payload is a string"),
+        "identifier space exhausted"
+    );
+    assert_eq!(counter.load(Ordering::Relaxed), usize::MAX);
+}
+
 mod session {
     use std::{
         borrow::Cow,
