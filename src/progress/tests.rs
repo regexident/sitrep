@@ -762,6 +762,25 @@ mod links {
     }
 
     #[test]
+    fn work_task_with_invalid_weight_is_not_a_group() {
+        let fixture = shared_graph();
+        let before = fixture.reporter.report();
+        let hints = fixture.observer.count();
+
+        assert_eq!(
+            fixture.shared.link(&fixture.cover, 0.0),
+            Err(GraphError::NotAGroup)
+        );
+        assert_eq!(
+            fixture.shared.set_link_weight(fixture.cover.id(), f64::NAN),
+            Err(GraphError::NotAGroup)
+        );
+
+        assert_eq!(fixture.reporter.report(), before);
+        assert_eq!(fixture.observer.count(), hints);
+    }
+
+    #[test]
     fn invalid_links_leave_graph_unchanged() {
         let fixture = shared_graph();
         let nested = fixture.left.add_child(Task::group(), 1.0).unwrap();

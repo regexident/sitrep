@@ -118,13 +118,8 @@ impl Progress {
     /// assert_eq!(child.id(), reporter.report().root().links[0].child);
     /// ```
     pub fn add_child(&self, task: Task, weight: f64) -> Result<Self, GraphError> {
-        if !self.node.is_group() {
-            return Err(GraphError::NotAGroup);
-        }
-
-        if !(weight.is_finite() && weight > 0.0) {
-            return Err(GraphError::InvalidWeight);
-        }
+        self.require_group()?;
+        validate_weight(weight)?;
 
         let session = Arc::clone(&self.session);
         session.acquire_writer();
@@ -184,13 +179,8 @@ impl Progress {
     /// );
     /// ```
     pub fn link(&self, child: &Progress, weight: f64) -> Result<(), GraphError> {
-        if !self.node.is_group() {
-            return Err(GraphError::NotAGroup);
-        }
-
-        if !(weight.is_finite() && weight > 0.0) {
-            return Err(GraphError::InvalidWeight);
-        }
+        self.require_group()?;
+        validate_weight(weight)?;
 
         if !Arc::ptr_eq(&self.graph, &child.graph) {
             return Err(GraphError::ForeignNode);
@@ -236,13 +226,8 @@ impl Progress {
     /// assert_eq!(reporter.report().root().links[0].weight, 2.0);
     /// ```
     pub fn set_link_weight(&self, child: ProgressId, weight: f64) -> Result<(), GraphError> {
-        if !self.node.is_group() {
-            return Err(GraphError::NotAGroup);
-        }
-
-        if !(weight.is_finite() && weight > 0.0) {
-            return Err(GraphError::InvalidWeight);
-        }
+        self.require_group()?;
+        validate_weight(weight)?;
 
         if self.graph.set_link_weight(self.node.id(), child, weight)? {
             self.session.notify();
@@ -285,9 +270,7 @@ impl Progress {
     /// assert!(reporter.report().root().links.is_empty());
     /// ```
     pub fn unlink(&self, child: ProgressId) -> Result<(), GraphError> {
-        if !self.node.is_group() {
-            return Err(GraphError::NotAGroup);
-        }
+        self.require_group()?;
 
         let (changed, pruned) = self.graph.unlink(self.node.id(), child)?;
 
@@ -726,6 +709,24 @@ impl Progress {
 
         self.session.retire(&tasks)
     }
+
+    /// Returns [`GraphError::NotAGroup`] unless the task is a group.
+    fn require_group(&self) -> Result<(), GraphError> {
+        if !self.node.is_group() {
+            return Err(GraphError::NotAGroup);
+        }
+
+        Ok(())
+    }
+}
+
+/// Returns [`GraphError::InvalidWeight`] unless `weight` is finite and strictly positive.
+fn validate_weight(weight: f64) -> Result<(), GraphError> {
+    if !(weight.is_finite() && weight > 0.0) {
+        return Err(GraphError::InvalidWeight);
+    }
+
+    Ok(())
 }
 
 impl Clone for Progress {
