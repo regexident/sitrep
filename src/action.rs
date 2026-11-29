@@ -14,7 +14,7 @@ use parking_lot::Mutex;
 use crate::{
     error::RequestError,
     graph::Node,
-    session::{Handler, Registry, Session},
+    session::{Dispatch, Handler, Registry},
     sync_point::{self, SyncPoint},
     ProgressId,
 };
@@ -219,14 +219,14 @@ pub struct ActionDescriptor {
 /// registered on that task.
 #[derive(Clone)]
 pub struct ActionRequester {
-    /// The session whose actions may be requested.
-    session: Weak<Session>,
+    /// The graph and registry of the session whose actions may be requested.
+    dispatch: Weak<Dispatch>,
 }
 
 impl ActionRequester {
-    /// Creates a requester for `session`.
-    pub(crate) fn new(session: Weak<Session>) -> Self {
-        Self { session }
+    /// Creates a requester that resolves requests against `dispatch`.
+    pub(crate) fn new(dispatch: Weak<Dispatch>) -> Self {
+        Self { dispatch }
     }
 
     /// Requests `action` on `task`.
@@ -288,14 +288,14 @@ impl ActionRequester {
         action: impl Into<ActionSelector>,
     ) -> Result<(), RequestError> {
         let selector = action.into();
-        let session = self.session.upgrade().ok_or(RequestError::SessionClosed)?;
+        let dispatch = self.dispatch.upgrade().ok_or(RequestError::SessionClosed)?;
 
-        if !session.registry.lock().is_open() {
+        if !dispatch.registry.lock().is_open() {
             return Err(RequestError::SessionClosed);
         }
 
-        let node = session.graph.read(|topology| {
-            if !topology.is_reachable(session.graph.root(), task) {
+        let node = dispatch.graph.read(|topology| {
+            if !topology.is_reachable(dispatch.graph.root(), task) {
                 return Err(RequestError::TaskUnavailable);
             }
 
@@ -306,10 +306,10 @@ impl ActionRequester {
             ))
         })?;
 
-        let (handler, action) = claim(&node, &selector, &session.registry)?;
+        let (handler, action) = claim(&node, &selector, &dispatch.registry)?;
 
         drop(node);
-        drop(session);
+        drop(dispatch);
 
         sync_point::hit(SyncPoint::HandlerClaimed(action));
 

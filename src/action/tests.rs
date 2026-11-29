@@ -716,6 +716,41 @@ mod admission {
     }
 
     #[test]
+    fn last_handle_drop_during_admission_releases_observer() {
+        let (observer, hints) = StdMpscObserver::channel();
+        let (root, _reporter, requester) = crate::Progress::new(Task::group(), Arc::new(observer));
+        let root_id = root.id();
+        let cancel_id = root.register_action(ActionKind::Cancel, || {});
+
+        let hint_state: Rc<RefCell<Option<Result<(), TryRecvError>>>> = Rc::new(RefCell::new(None));
+        let hook_hint_state = Rc::clone(&hint_state);
+        let mut root_in_hook = Some(root);
+
+        let hook = sync_point::set_hook(move |point| {
+            if point != SyncPoint::TopologyReadReleased {
+                return;
+            }
+
+            if let Some(root) = root_in_hook.take() {
+                drop(root);
+
+                while hints.try_recv().is_ok() {}
+
+                *hook_hint_state.borrow_mut() = Some(hints.try_recv());
+            }
+        });
+
+        assert_eq!(
+            requester.request(root_id, cancel_id),
+            Err(RequestError::SessionClosed)
+        );
+
+        drop(hook);
+
+        assert_eq!(*hint_state.borrow(), Some(Err(TryRecvError::Disconnected)));
+    }
+
+    #[test]
     fn handler_reentry_and_panic() {
         let (sender, tags) = mpsc::channel();
         let (nested_sender, nested_receiver) = mpsc::channel();

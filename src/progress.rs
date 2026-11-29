@@ -76,7 +76,7 @@ impl Progress {
         let (graph, node) = Graph::new(task);
         let session = Session::new(observer, Arc::clone(&graph));
         let reporter = Reporter::new(Arc::clone(&graph));
-        let requester = ActionRequester::new(Arc::downgrade(&session));
+        let requester = ActionRequester::new(Arc::downgrade(&session.dispatch));
 
         let progress = Self {
             node,
@@ -335,7 +335,7 @@ impl Progress {
         let (id, retired) = self.node.edit(|data| {
             let id = ActionId::new_unique();
 
-            let mut registry = self.session.registry.lock();
+            let mut registry = self.session.dispatch.registry.lock();
             let mut retired = Vec::new();
 
             if let Some(position) = data
@@ -392,7 +392,7 @@ impl Progress {
 
             data.actions.remove(position);
 
-            let mut registry = self.session.registry.lock();
+            let mut registry = self.session.dispatch.registry.lock();
 
             Some(registry.remove(id))
         });

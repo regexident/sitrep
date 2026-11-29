@@ -99,7 +99,7 @@ Please make sure to add your changes to the appropriate categories:
 
 ### Performance
 
-- n/a
+- Removed the session-wide observer lock from the notification path, so writers of unrelated tasks no longer contend on every change.
 
 ### Security
 
