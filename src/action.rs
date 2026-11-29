@@ -62,9 +62,10 @@ impl ActionId {
     ///
     /// let (progress, _reporter, _requester) =
     ///     Progress::new(Task::group(), Arc::new(NopObserver));
-    /// let id = progress.register_action(ActionKind::Cancel, || {});
+    /// let cancel = progress.register_action(ActionKind::Cancel, || {});
+    /// let pause = progress.register_action(ActionKind::Pause, || {});
     ///
-    /// println!("registered action {}", id.as_raw());
+    /// assert_ne!(cancel.as_raw(), pause.as_raw());
     /// ```
     pub fn as_raw(&self) -> usize {
         self.0
