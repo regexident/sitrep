@@ -491,6 +491,50 @@ mod admission {
     }
 
     #[test]
+    fn closed_session_outranks_missing_task_and_blocks_claim() {
+        let (sender, tags) = mpsc::channel();
+        let (root, _reporter, requester) =
+            crate::Progress::new(Task::group(), Arc::new(crate::NopObserver));
+        let root_id = root.id();
+        let root_cancel = root.register_action(ActionKind::Cancel, tagged(&sender, "root"));
+        let task = root.add_child(work(), 1.0).unwrap();
+        let task_cancel = task.register_action(ActionKind::Cancel, tagged(&sender, "task"));
+        let task_id = task.id();
+
+        let nested = Rc::new(RefCell::new(None));
+        let nested_in_hook = Rc::clone(&nested);
+        let requester_in_hook = requester.clone();
+        let mut handles = Some((root, task));
+
+        let hook = sync_point::set_hook(move |point| {
+            if point != SyncPoint::TopologyReadReleased {
+                return;
+            }
+
+            let Some((root, task)) = handles.take() else {
+                return;
+            };
+
+            root.unlink(task_id).unwrap();
+
+            drop(task);
+            drop(root);
+
+            *nested_in_hook.borrow_mut() = Some(requester_in_hook.request(task_id, task_cancel));
+        });
+
+        assert_eq!(
+            requester.request(root_id, root_cancel),
+            Err(RequestError::SessionClosed)
+        );
+
+        drop(hook);
+
+        assert_eq!(*nested.borrow(), Some(Err(RequestError::SessionClosed)));
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
     fn closing_during_in_flight_handler() {
         let (started_sender, started_receiver) = mpsc::channel();
         let (release_sender, release_receiver) = mpsc::channel();
