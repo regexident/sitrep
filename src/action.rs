@@ -6,7 +6,7 @@ use std::{
     fmt,
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc, Weak,
+        Weak,
     },
 };
 
@@ -288,9 +288,7 @@ impl ActionRequester {
         let session = self.session.upgrade().ok_or(RequestError::SessionClosed)?;
 
         let (handler, action) = session.graph.read(|topology| {
-            let open = session.registry.lock().open;
-
-            if !open {
+            if !session.registry.lock().is_open() {
                 return Err(RequestError::SessionClosed);
             }
 
@@ -307,18 +305,11 @@ impl ActionRequester {
                     .ok_or(RequestError::ActionUnavailable)?,
             };
 
-            let registry = session.registry.lock();
-
-            if !registry.open {
-                return Err(RequestError::SessionClosed);
-            }
-
-            match registry.handlers.get(&action) {
-                Some(registration) if registration.task == task => {
-                    Ok((Arc::clone(&registration.handler), action))
-                }
-                _ => Err(RequestError::ActionUnavailable),
-            }
+            session
+                .registry
+                .lock()
+                .claim(action, task)
+                .map(|handler| (handler, action))
         })?;
 
         drop(session);

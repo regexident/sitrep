@@ -14,7 +14,7 @@ use crate::{
     graph::{Graph, Node},
     observer::Observer,
     report::Reporter,
-    session::{Handler, Registration, Session},
+    session::{Handler, Session},
     task::{Completion, State, Task, TaskKind, TaskUpdate},
 };
 
@@ -361,9 +361,7 @@ impl Progress {
             {
                 let action = data.actions.remove(position);
 
-                if let Some(registration) = registry.handlers.remove(&action.id) {
-                    retired.push(registration.handler);
-                }
+                retired.extend(registry.remove(action.id));
             }
 
             data.actions.push(ActionDescriptor {
@@ -371,17 +369,7 @@ impl Progress {
                 kind: kind.clone(),
             });
 
-            if registry.open {
-                registry.handlers.insert(
-                    id,
-                    Registration {
-                        task: self.node.id(),
-                        handler,
-                    },
-                );
-            } else {
-                retired.push(handler);
-            }
+            retired.extend(registry.register(id, self.node.id(), handler));
 
             (id, retired)
         });
@@ -422,12 +410,7 @@ impl Progress {
 
             let mut registry = self.session.registry.lock();
 
-            Some(
-                registry
-                    .handlers
-                    .remove(&id)
-                    .map(|registration| registration.handler),
-            )
+            Some(registry.remove(id))
         });
 
         if let Some(handler) = removed {
