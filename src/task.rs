@@ -235,6 +235,7 @@ impl Task {
     /// ```
     pub fn label(mut self, label: impl Into<Cow<'static, str>>) -> Self {
         self.label = Some(label.into());
+
         self
     }
 
@@ -251,6 +252,7 @@ impl Task {
     /// ```
     pub fn state(mut self, state: State) -> Self {
         self.state = state;
+
         self
     }
 
@@ -390,6 +392,7 @@ impl TaskUpdate {
     /// ```
     pub fn label(mut self, label: impl Into<Option<Cow<'static, str>>>) -> Self {
         self.label = Some(label.into());
+
         self
     }
 
@@ -406,6 +409,7 @@ impl TaskUpdate {
     /// ```
     pub fn completion(mut self, completion: Completion) -> Self {
         self.completion = Some(completion);
+
         self
     }
 
@@ -422,6 +426,7 @@ impl TaskUpdate {
     /// ```
     pub fn state(mut self, state: State) -> Self {
         self.state = Some(state);
+
         self
     }
 }
