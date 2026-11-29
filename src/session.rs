@@ -66,6 +66,37 @@ impl Registry {
             .map(|registration| registration.handler)
     }
 
+    /// Closes the registry and returns every registered handler.
+    ///
+    /// A closed registry rejects later registrations and claims. The caller
+    /// drops the returned handlers after every library lock is released.
+    pub(crate) fn close(&mut self) -> Vec<Handler> {
+        self.open = false;
+
+        std::mem::take(&mut self.handlers)
+            .into_values()
+            .map(|registration| registration.handler)
+            .collect()
+    }
+
+    /// Removes the registrations bound to `tasks` and returns their handlers.
+    ///
+    /// The caller drops the returned handlers after every library lock is
+    /// released.
+    pub(crate) fn retire(&mut self, tasks: &[ProgressId]) -> Vec<Handler> {
+        let retired: Vec<ActionId> = self
+            .handlers
+            .iter()
+            .filter(|(_, registration)| tasks.contains(&registration.task))
+            .map(|(id, _)| *id)
+            .collect();
+
+        retired
+            .into_iter()
+            .filter_map(|id| self.remove(id))
+            .collect()
+    }
+
     /// Returns a clone of the handler registered for the action `id` of `task`.
     ///
     /// # Errors
@@ -133,13 +164,7 @@ impl Session {
             return;
         }
 
-        let handlers = {
-            let mut registry = self.registry.lock();
-
-            registry.open = false;
-
-            std::mem::take(&mut registry.handlers)
-        };
+        let handlers = self.registry.lock().close();
 
         let observer = {
             let mut observer = self.observer.lock();
@@ -168,19 +193,7 @@ impl Session {
     /// The caller drops the returned handlers after every library lock is
     /// released.
     pub(crate) fn retire(&self, tasks: &[ProgressId]) -> Vec<Handler> {
-        let mut registry = self.registry.lock();
-
-        let retired: Vec<ActionId> = registry
-            .handlers
-            .iter()
-            .filter(|(_, registration)| tasks.contains(&registration.task))
-            .map(|(id, _)| *id)
-            .collect();
-
-        retired
-            .into_iter()
-            .filter_map(|id| registry.handlers.remove(&id).map(|entry| entry.handler))
-            .collect()
+        self.registry.lock().retire(tasks)
     }
 }
 
