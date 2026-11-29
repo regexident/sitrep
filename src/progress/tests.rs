@@ -1216,78 +1216,52 @@ mod retention {
 
     use super::*;
 
-    struct Fixture {
-        observer: Arc<HintCounter>,
-        reporter: Reporter,
-        a: Progress,
-        b: Progress,
-        x: Progress,
-        y: Progress,
-    }
-
-    fn fixture() -> Fixture {
-        let (observer, erased_observer) = HintCounter::new();
-        let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
-
-        let a = r.add_child(Task::group(), 1.0).unwrap();
-        let b = r.add_child(Task::group(), 3.0).unwrap();
-
-        let x = a.add_child(Task::work(determinate(3, 10)), 1.0).unwrap();
-
-        b.link(&x, 1.0).unwrap();
-
-        let y = b.add_child(Task::work(determinate(1, 1)), 3.0).unwrap();
-
-        Fixture {
-            observer,
-            reporter,
-            a,
-            b,
-            x,
-            y,
-        }
-    }
-
     #[test]
     fn unlink_one_of_two_parents_keeps_task() {
-        let fixture = fixture();
+        let fixture = shared_graph();
         let hints = fixture.observer.count();
 
-        assert_eq!(fixture.a.unlink(fixture.x.id()), Ok(()));
+        assert_eq!(fixture.left.unlink(fixture.shared.id()), Ok(()));
 
         let report = fixture.reporter.report();
 
-        assert!(report.get(fixture.x.id()).is_some());
-        assert!(report.get(fixture.a.id()).unwrap().links.is_empty());
-        assert!(report.get(fixture.b.id()).unwrap().links.contains(&Link {
-            child: fixture.x.id(),
-            weight: 1.0,
-        }));
+        assert!(report.get(fixture.shared.id()).is_some());
+        assert!(report.get(fixture.left.id()).unwrap().links.is_empty());
+        assert!(report
+            .get(fixture.right.id())
+            .unwrap()
+            .links
+            .contains(&Link {
+                child: fixture.shared.id(),
+                weight: 1.0,
+            }));
         assert_eq!(fixture.observer.count(), hints + 1);
     }
 
     #[test]
     fn held_unreachable_task_updates_and_relinks() {
-        let fixture = fixture();
+        let fixture = shared_graph();
 
-        assert_eq!(fixture.a.unlink(fixture.x.id()), Ok(()));
-        assert_eq!(fixture.b.unlink(fixture.x.id()), Ok(()));
+        assert_eq!(fixture.left.unlink(fixture.shared.id()), Ok(()));
+        assert_eq!(fixture.right.unlink(fixture.shared.id()), Ok(()));
 
-        assert_eq!(fixture.reporter.report().get(fixture.x.id()), None);
+        assert_eq!(fixture.reporter.report().get(fixture.shared.id()), None);
 
-        assert_eq!(fixture.x.set_completion(determinate(9, 10)), Ok(()));
+        assert_eq!(fixture.shared.set_completion(determinate(9, 10)), Ok(()));
 
-        fixture.a.link(&fixture.x, 2.0).unwrap();
+        fixture.left.link(&fixture.shared, 2.0).unwrap();
 
         let report = fixture.reporter.report();
-        let record = report.get(fixture.x.id()).expect("expected X's record");
+        let record = report
+            .get(fixture.shared.id())
+            .expect("expected X's record");
 
-        assert_eq!(record.id, fixture.x.id());
+        assert_eq!(record.id, fixture.shared.id());
         assert_eq!(record.kind, TaskKind::Work(determinate(9, 10)));
         assert_eq!(
-            report.get(fixture.a.id()).unwrap().links,
+            report.get(fixture.left.id()).unwrap().links,
             vec![Link {
-                child: fixture.x.id(),
+                child: fixture.shared.id(),
                 weight: 2.0,
             }]
         );
@@ -1295,20 +1269,20 @@ mod retention {
 
     #[test]
     fn dropping_last_handle_prunes_unlinked_task() {
-        let fixture = fixture();
+        let fixture = shared_graph();
 
-        fixture.a.unlink(fixture.x.id()).unwrap();
-        fixture.b.unlink(fixture.x.id()).unwrap();
+        fixture.left.unlink(fixture.shared.id()).unwrap();
+        fixture.right.unlink(fixture.shared.id()).unwrap();
 
-        let probe = Arc::downgrade(&fixture.x.node);
-        let x_id = fixture.x.id();
+        let probe = Arc::downgrade(&fixture.shared.node);
+        let x_id = fixture.shared.id();
 
-        drop(fixture.x);
+        drop(fixture.shared);
 
         assert!(probe.upgrade().is_none());
-        assert_eq!(fixture.a.unlink(x_id), Err(GraphError::UnknownNode));
+        assert_eq!(fixture.left.unlink(x_id), Err(GraphError::UnknownNode));
 
-        let new_child = fixture.a.add_child(Task::group(), 1.0).unwrap();
+        let new_child = fixture.left.add_child(Task::group(), 1.0).unwrap();
 
         assert_ne!(new_child.id(), x_id);
     }
@@ -1352,7 +1326,7 @@ mod retention {
 
     #[test]
     fn unlink_noop_and_errors() {
-        let fixture = fixture();
+        let fixture = shared_graph();
 
         let (other, _other_reporter, _requester) =
             Progress::new(Task::group(), Arc::new(NopObserver));
@@ -1363,9 +1337,12 @@ mod retention {
         let before = fixture.reporter.report();
         let hints = fixture.observer.count();
 
-        assert_eq!(fixture.a.unlink(fixture.y.id()), Ok(()));
-        assert_eq!(fixture.x.unlink(fixture.y.id()), Err(GraphError::NotAGroup));
-        assert_eq!(fixture.a.unlink(o.id()), Err(GraphError::UnknownNode));
+        assert_eq!(fixture.left.unlink(fixture.cover.id()), Ok(()));
+        assert_eq!(
+            fixture.shared.unlink(fixture.cover.id()),
+            Err(GraphError::NotAGroup)
+        );
+        assert_eq!(fixture.left.unlink(o.id()), Err(GraphError::UnknownNode));
 
         assert_eq!(fixture.reporter.report(), before);
         assert_eq!(fixture.observer.count(), hints);

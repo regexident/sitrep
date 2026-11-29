@@ -1,5 +1,5 @@
 use crate::{
-    test_support::{assert_fraction, determinate, sorted_links, HintCounter},
+    test_support::{assert_fraction, determinate, shared_graph, sorted_links, HintCounter},
     ActionKind, Completion, Link, Progress, Reporter, Task, TaskKind,
 };
 
@@ -565,28 +565,20 @@ mod capture {
 
     #[test]
     fn shared_node_is_sampled_once() {
-        let (root, reporter) = new_group();
-        let a = root.add_child(Task::group(), 1.0).unwrap();
-        let b = root.add_child(Task::group(), 3.0).unwrap();
-        let x = a.add_child(Task::work(determinate(3, 10)), 1.0).unwrap();
-
-        b.link(&x, 1.0).unwrap();
-
-        let _y = b.add_child(Task::work(determinate(1, 1)), 3.0).unwrap();
-
-        let x_id = x.id();
-        let x_samples = Rc::new(Cell::new(0));
-        let x_sampled = Rc::new(Cell::new(false));
-        let x_in_hook = x.clone();
-        let samples_in_hook = Rc::clone(&x_samples);
-        let sampled_in_hook = Rc::clone(&x_sampled);
+        let fixture = shared_graph();
+        let shared_id = fixture.shared.id();
+        let shared_samples = Rc::new(Cell::new(0));
+        let shared_sampled = Rc::new(Cell::new(false));
+        let shared_in_hook = fixture.shared.clone();
+        let samples_in_hook = Rc::clone(&shared_samples);
+        let sampled_in_hook = Rc::clone(&shared_sampled);
 
         let hook = sync_point::set_hook(move |point| {
             let SyncPoint::BeforeSample(id) = point else {
                 return;
             };
 
-            if id == x_id {
+            if id == shared_id {
                 samples_in_hook.set(samples_in_hook.get() + 1);
                 sampled_in_hook.set(true);
 
@@ -594,20 +586,26 @@ mod capture {
             }
 
             if sampled_in_hook.replace(false) {
-                x_in_hook.set_completion(determinate(9, 10)).unwrap();
+                shared_in_hook.set_completion(determinate(9, 10)).unwrap();
             }
         });
 
-        let report = reporter.report();
+        let report = fixture.reporter.report();
 
         drop(hook);
 
-        let x_record = report.get(x_id).expect("expected X's record");
-        let a_record = report.get(a.id()).expect("expected A's record");
-        let b_record = report.get(b.id()).expect("expected B's record");
+        let shared_record = report
+            .get(shared_id)
+            .expect("expected the shared task's record");
+        let left_record = report
+            .get(fixture.left.id())
+            .expect("expected the left group's record");
+        let right_record = report
+            .get(fixture.right.id())
+            .expect("expected the right group's record");
 
-        assert_eq!(x_samples.get(), 1);
-        assert_eq!(a_record.completed, x_record.completed);
-        assert_eq!(b_record.completed, x_record.completed + 1);
+        assert_eq!(shared_samples.get(), 1);
+        assert_eq!(left_record.completed, shared_record.completed);
+        assert_eq!(right_record.completed, shared_record.completed + 1);
     }
 }
