@@ -42,29 +42,29 @@ mod routing {
         observer: Arc<HintCounter>,
         reporter: crate::Reporter,
         requester: ActionRequester,
-        r: crate::Progress,
-        x: crate::Progress,
-        y: crate::Progress,
-        x_cancel: ActionId,
-        y_pause: ActionId,
-        y_resume: ActionId,
-        y_retry: ActionId,
+        root: crate::Progress,
+        first: crate::Progress,
+        second: crate::Progress,
+        first_cancel: ActionId,
+        second_pause: ActionId,
+        second_resume: ActionId,
+        second_retry: ActionId,
         tags: mpsc::Receiver<&'static str>,
     }
 
     fn fixture() -> Fixture {
         let (observer, erased_observer) = HintCounter::new();
-        let (r, reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let (root, reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
 
-        let x = r.add_child(work(), 1.0).unwrap();
-        let y = r.add_child(work(), 1.0).unwrap();
+        let first = root.add_child(work(), 1.0).unwrap();
+        let second = root.add_child(work(), 1.0).unwrap();
 
         let (sender, tags) = mpsc::channel();
 
-        let x_cancel = x.register_action(ActionKind::Cancel, tagged(&sender, "x-cancel"));
-        let y_pause = y.register_action(ActionKind::Pause, tagged(&sender, "y-pause"));
-        let y_resume = y.register_action(ActionKind::Resume, tagged(&sender, "y-resume"));
-        let y_retry = y.register_action(
+        let first_cancel = first.register_action(ActionKind::Cancel, tagged(&sender, "x-cancel"));
+        let second_pause = second.register_action(ActionKind::Pause, tagged(&sender, "y-pause"));
+        let second_resume = second.register_action(ActionKind::Resume, tagged(&sender, "y-resume"));
+        let second_retry = second.register_action(
             ActionKind::Custom {
                 key: "retry".into(),
                 label: "Retry".into(),
@@ -76,13 +76,13 @@ mod routing {
             observer,
             reporter,
             requester,
-            r,
-            x,
-            y,
-            x_cancel,
-            y_pause,
-            y_resume,
-            y_retry,
+            root,
+            first,
+            second,
+            first_cancel,
+            second_pause,
+            second_resume,
+            second_retry,
             tags,
         }
     }
@@ -93,19 +93,27 @@ mod routing {
         let hints = fixture.observer.count();
 
         assert_eq!(
-            fixture.requester.request(fixture.x.id(), fixture.x_cancel),
+            fixture
+                .requester
+                .request(fixture.first.id(), fixture.first_cancel),
             Ok(())
         );
         assert_eq!(
-            fixture.requester.request(fixture.y.id(), fixture.y_pause),
+            fixture
+                .requester
+                .request(fixture.second.id(), fixture.second_pause),
             Ok(())
         );
         assert_eq!(
-            fixture.requester.request(fixture.y.id(), fixture.y_resume),
+            fixture
+                .requester
+                .request(fixture.second.id(), fixture.second_resume),
             Ok(())
         );
         assert_eq!(
-            fixture.requester.request(fixture.y.id(), fixture.y_retry),
+            fixture
+                .requester
+                .request(fixture.second.id(), fixture.second_retry),
             Ok(())
         );
 
@@ -116,16 +124,21 @@ mod routing {
 
         let report = fixture.reporter.report();
 
-        for id in [fixture.r.id(), fixture.x.id(), fixture.y.id()] {
+        for id in [fixture.root.id(), fixture.first.id(), fixture.second.id()] {
             assert_eq!(report.get(id).unwrap().state, State::Running);
         }
 
         assert_eq!(fixture.observer.count(), hints);
 
-        fixture.x.set_state(State::Canceled);
+        fixture.first.set_state(State::Canceled);
 
         assert_eq!(
-            fixture.reporter.report().get(fixture.x.id()).unwrap().state,
+            fixture
+                .reporter
+                .report()
+                .get(fixture.first.id())
+                .unwrap()
+                .state,
             State::Canceled
         );
     }
@@ -138,16 +151,18 @@ mod routing {
         assert_eq!(
             fixture
                 .requester
-                .request(fixture.x.id(), ActionKind::Cancel),
+                .request(fixture.first.id(), ActionKind::Cancel),
             Ok(())
         );
         assert_eq!(
-            fixture.requester.request(fixture.y.id(), ActionKind::Pause),
+            fixture
+                .requester
+                .request(fixture.second.id(), ActionKind::Pause),
             Ok(())
         );
         assert_eq!(
             fixture.requester.request(
-                fixture.y.id(),
+                fixture.second.id(),
                 ActionKind::Custom {
                     key: "retry".into(),
                     label: "A different label".into(),
@@ -163,7 +178,7 @@ mod routing {
 
         let report = fixture.reporter.report();
 
-        for id in [fixture.r.id(), fixture.x.id(), fixture.y.id()] {
+        for id in [fixture.root.id(), fixture.first.id(), fixture.second.id()] {
             assert_eq!(report.get(id).unwrap().state, State::Running);
         }
 
@@ -174,17 +189,17 @@ mod routing {
     fn kind_request_uses_the_current_registration() {
         let (sender, tags) = mpsc::channel();
         let (_observer, erased_observer) = HintCounter::new();
-        let (r, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
-        let x = r.add_child(work(), 1.0).unwrap();
+        let (root, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let task = root.add_child(work(), 1.0).unwrap();
 
-        x.register_action(ActionKind::Cancel, tagged(&sender, "old"));
-        let new_id = x.register_action(ActionKind::Cancel, tagged(&sender, "new"));
+        task.register_action(ActionKind::Cancel, tagged(&sender, "old"));
+        let new_id = task.register_action(ActionKind::Cancel, tagged(&sender, "new"));
 
-        assert_eq!(requester.request(x.id(), ActionKind::Cancel), Ok(()));
+        assert_eq!(requester.request(task.id(), ActionKind::Cancel), Ok(()));
         assert_eq!(tags.try_recv(), Ok("new"));
         assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
 
-        assert_eq!(requester.request(x.id(), new_id), Ok(()));
+        assert_eq!(requester.request(task.id(), new_id), Ok(()));
         assert_eq!(tags.try_recv(), Ok("new"));
         assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
     }
@@ -195,7 +210,7 @@ mod routing {
 
         let error = fixture
             .requester
-            .request(fixture.x.id(), ActionKind::Pause)
+            .request(fixture.first.id(), ActionKind::Pause)
             .unwrap_err();
 
         assert_eq!(error, RequestError::ActionUnavailable);
@@ -215,7 +230,7 @@ mod routing {
 
         let error = fixture
             .requester
-            .request(fixture.y.id(), fixture.x_cancel)
+            .request(fixture.second.id(), fixture.first_cancel)
             .unwrap_err();
 
         assert_eq!(error, RequestError::ActionUnavailable);
@@ -226,14 +241,14 @@ mod routing {
 
         let error = fixture
             .requester
-            .request(fixture.x.id(), foreign_action)
+            .request(fixture.first.id(), foreign_action)
             .unwrap_err();
 
         assert_eq!(error, RequestError::ActionUnavailable);
 
         let error = fixture
             .requester
-            .request(foreign_root.id(), fixture.x_cancel)
+            .request(foreign_root.id(), fixture.first_cancel)
             .unwrap_err();
 
         assert_eq!(error, RequestError::TaskUnavailable);
@@ -247,19 +262,19 @@ mod routing {
     fn replacement_retires_old_id() {
         let (sender, tags) = mpsc::channel();
         let (_observer, erased_observer) = HintCounter::new();
-        let (r, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
-        let x = r.add_child(work(), 1.0).unwrap();
+        let (root, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let task = root.add_child(work(), 1.0).unwrap();
 
-        let old_id = x.register_action(ActionKind::Cancel, tagged(&sender, "old"));
-        let new_id = x.register_action(ActionKind::Cancel, tagged(&sender, "new"));
+        let old_id = task.register_action(ActionKind::Cancel, tagged(&sender, "old"));
+        let new_id = task.register_action(ActionKind::Cancel, tagged(&sender, "new"));
 
         assert_eq!(
-            requester.request(x.id(), old_id),
+            requester.request(task.id(), old_id),
             Err(RequestError::ActionUnavailable)
         );
         assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
 
-        assert_eq!(requester.request(x.id(), new_id), Ok(()));
+        assert_eq!(requester.request(task.id(), new_id), Ok(()));
         assert_eq!(tags.try_recv(), Ok("new"));
         assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
     }
@@ -268,21 +283,21 @@ mod routing {
     fn unreachable_task_rejects_until_relinked() {
         let (sender, tags) = mpsc::channel();
         let (_observer, erased_observer) = HintCounter::new();
-        let (r, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
-        let x = r.add_child(work(), 1.0).unwrap();
-        let id = x.register_action(ActionKind::Cancel, tagged(&sender, "x"));
+        let (root, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let task = root.add_child(work(), 1.0).unwrap();
+        let id = task.register_action(ActionKind::Cancel, tagged(&sender, "x"));
 
-        r.unlink(x.id()).unwrap();
+        root.unlink(task.id()).unwrap();
 
         assert_eq!(
-            requester.request(x.id(), id),
+            requester.request(task.id(), id),
             Err(RequestError::TaskUnavailable)
         );
         assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
 
-        r.link(&x, 1.0).unwrap();
+        root.link(&task, 1.0).unwrap();
 
-        assert_eq!(requester.request(x.id(), id), Ok(()));
+        assert_eq!(requester.request(task.id(), id), Ok(()));
         assert_eq!(tags.try_recv(), Ok("x"));
     }
 
@@ -312,12 +327,12 @@ mod admission {
         let (sender, tags) = mpsc::channel();
         let (_observer, erased_observer) = HintCounter::new();
         let (root, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
-        let x = root.add_child(work(), 1.0).unwrap();
-        let old_id = x.register_action(ActionKind::Cancel, tagged(&sender, "old"));
+        let task = root.add_child(work(), 1.0).unwrap();
+        let old_id = task.register_action(ActionKind::Cancel, tagged(&sender, "old"));
 
         let new_id = Rc::new(RefCell::new(None));
         let new_id_in_hook = Rc::clone(&new_id);
-        let x_in_hook = x.clone();
+        let task_in_hook = task.clone();
         let sender_in_hook = sender.clone();
 
         let hook = sync_point::set_hook(move |point| {
@@ -325,12 +340,13 @@ mod admission {
                 return;
             }
 
-            let id = x_in_hook.register_action(ActionKind::Cancel, tagged(&sender_in_hook, "new"));
+            let id =
+                task_in_hook.register_action(ActionKind::Cancel, tagged(&sender_in_hook, "new"));
 
             *new_id_in_hook.borrow_mut() = Some(id);
         });
 
-        assert_eq!(requester.request(x.id(), old_id), Ok(()));
+        assert_eq!(requester.request(task.id(), old_id), Ok(()));
 
         drop(hook);
 
@@ -340,11 +356,11 @@ mod admission {
         assert_eq!(tags.try_recv(), Ok("old"));
         assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
         assert_eq!(
-            requester.request(x.id(), old_id),
+            requester.request(task.id(), old_id),
             Err(RequestError::ActionUnavailable)
         );
 
-        assert_eq!(requester.request(x.id(), new_id), Ok(()));
+        assert_eq!(requester.request(task.id(), new_id), Ok(()));
         assert_eq!(tags.try_recv(), Ok("new"));
         assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
     }
@@ -404,15 +420,15 @@ mod admission {
 
         let (_observer, erased_observer) = HintCounter::new();
         let (root, reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
-        let x = root.add_child(work(), 1.0).unwrap();
-        let x_id = x.id();
+        let task = root.add_child(work(), 1.0).unwrap();
+        let task_id = task.id();
 
-        let pause_id = x.register_action(ActionKind::Pause, tagged(&sender, "pause"));
+        let pause_id = task.register_action(ActionKind::Pause, tagged(&sender, "pause"));
 
         let chain_reporter = reporter.clone();
         let chain_requester = requester.clone();
         let chain_nested_sender = nested_sender.clone();
-        let chain_id = x.register_action(
+        let chain_id = task.register_action(
             ActionKind::Custom {
                 key: "chain".into(),
                 label: "Chain".into(),
@@ -420,20 +436,20 @@ mod admission {
             move || {
                 let _ = chain_reporter.report();
 
-                let nested = chain_requester.request(x_id, pause_id);
+                let nested = chain_requester.request(task_id, pause_id);
 
                 chain_nested_sender.send(nested).unwrap();
             },
         );
 
-        let cancel_id = x.register_action(ActionKind::Cancel, || panic!("boom"));
+        let cancel_id = task.register_action(ActionKind::Cancel, || panic!("boom"));
 
-        assert_eq!(requester.request(x_id, chain_id), Ok(()));
+        assert_eq!(requester.request(task_id, chain_id), Ok(()));
         assert_eq!(tags.try_recv(), Ok("pause"));
         assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
         assert_eq!(nested_receiver.try_recv(), Ok(Ok(())));
 
-        let panic = catch_unwind(AssertUnwindSafe(|| requester.request(x_id, cancel_id)))
+        let panic = catch_unwind(AssertUnwindSafe(|| requester.request(task_id, cancel_id)))
             .expect_err("the handler panic propagates");
         let message = panic
             .downcast_ref::<&str>()
@@ -441,7 +457,7 @@ mod admission {
 
         assert_eq!(*message, "boom");
 
-        assert_eq!(requester.request(x_id, pause_id), Ok(()));
+        assert_eq!(requester.request(task_id, pause_id), Ok(()));
         assert_eq!(tags.try_recv(), Ok("pause"));
         assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
     }
