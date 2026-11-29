@@ -1,6 +1,6 @@
 //! Errors for progress updates and graph edits.
 
-use std::fmt;
+use thiserror::Error;
 
 /// An error returned when a task update is invalid for its task.
 ///
@@ -14,21 +14,12 @@ use std::fmt;
 ///     "only work tasks have a completion"
 /// );
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Error)]
 pub enum UpdateError {
     /// The update set a completion on a group task.
+    #[error("only work tasks have a completion")]
     NotWork,
 }
-
-impl fmt::Display for UpdateError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotWork => formatter.write_str("only work tasks have a completion"),
-        }
-    }
-}
-
-impl std::error::Error for UpdateError {}
 
 /// An error returned when a graph edit is invalid.
 ///
@@ -42,49 +33,36 @@ impl std::error::Error for UpdateError {}
 ///     "link weight must be finite and strictly positive"
 /// );
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Error)]
 pub enum GraphError {
     /// A child was added to a work task.
+    #[error("only group tasks can have children")]
     NotAGroup,
     /// A link weight was not finite or not strictly positive.
+    #[error("link weight must be finite and strictly positive")]
     InvalidWeight,
     /// The linked task belongs to another progress session.
+    #[error("the task belongs to another progress session")]
     ForeignNode,
     /// A task was linked to itself.
+    #[error("a task cannot link to itself")]
     SelfLink,
     /// The root task was linked as a child.
+    #[error("the root task cannot be linked as a child")]
     RootLink,
     /// The link already exists.
+    #[error("the link already exists")]
     DuplicateLink,
     /// The link would create a cycle.
+    #[error("the link would create a cycle")]
     Cycle,
     /// The task is absent from the progress session.
+    #[error("no such task in this progress session")]
     UnknownNode,
     /// The link to reweight does not exist.
+    #[error("no such link")]
     MissingLink,
 }
-
-impl fmt::Display for GraphError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotAGroup => formatter.write_str("only group tasks can have children"),
-            Self::InvalidWeight => {
-                formatter.write_str("link weight must be finite and strictly positive")
-            }
-            Self::ForeignNode => {
-                formatter.write_str("the task belongs to another progress session")
-            }
-            Self::SelfLink => formatter.write_str("a task cannot link to itself"),
-            Self::RootLink => formatter.write_str("the root task cannot be linked as a child"),
-            Self::DuplicateLink => formatter.write_str("the link already exists"),
-            Self::Cycle => formatter.write_str("the link would create a cycle"),
-            Self::UnknownNode => formatter.write_str("no such task in this progress session"),
-            Self::MissingLink => formatter.write_str("no such link"),
-        }
-    }
-}
-
-impl std::error::Error for GraphError {}
 
 /// An error returned when an action request cannot be dispatched.
 ///
@@ -98,26 +76,15 @@ impl std::error::Error for GraphError {}
 ///     "the task is not reachable from the root"
 /// );
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Error)]
 pub enum RequestError {
     /// The progress session is closed.
+    #[error("the progress session is closed")]
     SessionClosed,
     /// The requested task is not reachable from the root.
+    #[error("the task is not reachable from the root")]
     TaskUnavailable,
     /// The requested action is not registered on the task.
+    #[error("the action is not registered on the task")]
     ActionUnavailable,
 }
-
-impl fmt::Display for RequestError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::SessionClosed => formatter.write_str("the progress session is closed"),
-            Self::TaskUnavailable => formatter.write_str("the task is not reachable from the root"),
-            Self::ActionUnavailable => {
-                formatter.write_str("the action is not registered on the task")
-            }
-        }
-    }
-}
-
-impl std::error::Error for RequestError {}
