@@ -319,6 +319,62 @@ mod routing {
     }
 }
 
+mod reachability {
+    use super::*;
+
+    #[test]
+    fn task_under_unlinked_group_rejects_until_relinked() {
+        let (sender, tags) = mpsc::channel();
+        let (_observer, erased_observer) = HintCounter::new();
+        let (root, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let group = root.add_child(Task::group(), 1.0).unwrap();
+        let task = group.add_child(work(), 1.0).unwrap();
+        let id = task.register_action(ActionKind::Cancel, tagged(&sender, "task"));
+
+        root.unlink(group.id()).unwrap();
+
+        assert_eq!(
+            requester.request(task.id(), id),
+            Err(RequestError::TaskUnavailable)
+        );
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+
+        root.link(&group, 1.0).unwrap();
+
+        assert_eq!(requester.request(task.id(), id), Ok(()));
+        assert_eq!(tags.try_recv(), Ok("task"));
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
+    fn diamond_task_stays_reachable_through_its_live_parent() {
+        let (sender, tags) = mpsc::channel();
+        let (_observer, erased_observer) = HintCounter::new();
+        let (root, _reporter, requester) = crate::Progress::new(Task::group(), erased_observer);
+        let cut = root.add_child(Task::group(), 1.0).unwrap();
+        let live = root.add_child(Task::group(), 1.0).unwrap();
+        let task = cut.add_child(work(), 1.0).unwrap();
+
+        live.link(&task, 1.0).unwrap();
+
+        let id = task.register_action(ActionKind::Cancel, tagged(&sender, "task"));
+
+        root.unlink(cut.id()).unwrap();
+
+        assert_eq!(requester.request(task.id(), id), Ok(()));
+        assert_eq!(tags.try_recv(), Ok("task"));
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+
+        root.unlink(live.id()).unwrap();
+
+        assert_eq!(
+            requester.request(task.id(), id),
+            Err(RequestError::TaskUnavailable)
+        );
+        assert_eq!(tags.try_recv(), Err(TryRecvError::Empty));
+    }
+}
+
 mod admission {
     use super::*;
 
