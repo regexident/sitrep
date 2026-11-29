@@ -14,6 +14,8 @@ pub(crate) enum SyncPoint {
     NodeEditReleased(ProgressId),
     /// An action request claimed its handler and released every lock.
     HandlerClaimed(ActionId),
+    /// Pruned nodes left the topology and their registrations are not yet retired.
+    NodesPruned,
 }
 
 /// Signals that library code reached `point`.

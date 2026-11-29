@@ -329,14 +329,16 @@ impl ActionRequester {
 /// # Errors
 ///
 /// Returns [`RequestError::ActionUnavailable`] when a kind selector matches no
-/// advertised action or the claim finds no matching registration, and
-/// [`RequestError::SessionClosed`] when the registry is closed.
+/// advertised action, when the claim finds no matching registration, or when
+/// `node` was pruned from the topology, even before its registrations are
+/// retired. Returns [`RequestError::SessionClosed`] when the registry is
+/// closed.
 fn claim(
     node: &Node,
     selector: &ActionSelector,
     registry: &Mutex<Registry>,
 ) -> Result<(Handler, ActionId), RequestError> {
-    node.with_data(|data| {
+    let (handler, action) = node.with_data(|data| {
         let action = match selector {
             ActionSelector::Id(id) => *id,
             ActionSelector::Kind(kind) => data
@@ -351,7 +353,19 @@ fn claim(
             .lock()
             .claim(action, node.id())
             .map(|handler| (handler, action))
-    })
+    })?;
+
+    // Pruning marks the node under the topology write guard before retirement
+    // takes the registry lock, so a claim that wins the race against
+    // retirement still sees the mark. The handler drops here, outside every
+    // library lock.
+    if node.is_removed() {
+        drop(handler);
+
+        return Err(RequestError::ActionUnavailable);
+    }
+
+    Ok((handler, action))
 }
 
 impl fmt::Debug for ActionRequester {

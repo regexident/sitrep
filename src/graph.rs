@@ -7,7 +7,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
 };
@@ -70,6 +70,12 @@ pub(crate) struct Node {
     group: bool,
     /// The number of live progress handles for the node.
     handles: AtomicUsize,
+    /// Whether the node was pruned from the topology.
+    ///
+    /// Set under the topology write guard that removes the node, so a request
+    /// that resolved the node earlier observes the removal before the node's
+    /// registrations are retired.
+    removed: AtomicBool,
     /// The node's writable data.
     data: Mutex<NodeData>,
 }
@@ -305,6 +311,8 @@ impl Graph {
                 continue;
             };
 
+            entry.node.mark_removed();
+
             for (child, _) in &entry.children {
                 if let Some(child) = topology.entries.get_mut(child) {
                     child.parents.retain(|parent| *parent != id);
@@ -444,6 +452,7 @@ impl Node {
             id: ProgressId::new_unique(),
             group: task.kind == TaskKind::Group,
             handles: AtomicUsize::new(1),
+            removed: AtomicBool::new(false),
             data: Mutex::new(NodeData {
                 task,
                 actions: Vec::new(),
@@ -459,6 +468,16 @@ impl Node {
     /// Releases one live handle and returns whether it was the last.
     pub(crate) fn release_handle(&self) -> bool {
         self.handles.fetch_sub(1, Ordering::AcqRel) == 1
+    }
+
+    /// Marks the node as pruned from the topology.
+    pub(crate) fn mark_removed(&self) {
+        self.removed.store(true, Ordering::SeqCst);
+    }
+
+    /// Returns whether the node was pruned from the topology.
+    pub(crate) fn is_removed(&self) -> bool {
+        self.removed.load(Ordering::SeqCst)
     }
 
     /// Returns the number of live handles.
