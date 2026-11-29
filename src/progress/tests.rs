@@ -724,24 +724,28 @@ mod links {
 
         assert_eq!(ids, expected);
 
-        let a = report.get(fixture.left.id()).expect("expected A's record");
+        let left_record = report
+            .get(fixture.left.id())
+            .expect("expected the left group's record");
 
-        assert_eq!((a.completed, a.total), (3, 10));
-        assert_fraction(a.fraction, 0.3);
+        assert_eq!((left_record.completed, left_record.total), (3, 10));
+        assert_fraction(left_record.fraction, 0.3);
         assert_eq!(
-            a.links,
+            left_record.links,
             vec![Link {
                 child: fixture.shared.id(),
                 weight: 1.0,
             }]
         );
 
-        let b = report.get(fixture.right.id()).expect("expected B's record");
+        let right_record = report
+            .get(fixture.right.id())
+            .expect("expected the right group's record");
 
-        assert_eq!((b.completed, b.total), (4, 11));
-        assert_fraction(b.fraction, 0.825);
+        assert_eq!((right_record.completed, right_record.total), (4, 11));
+        assert_fraction(right_record.fraction, 0.825);
         assert_eq!(
-            sorted_links(&b.links),
+            sorted_links(&right_record.links),
             vec![
                 Link {
                     child: fixture.shared.id(),
@@ -776,11 +780,11 @@ mod links {
     #[test]
     fn invalid_links_leave_graph_unchanged() {
         let fixture = shared_graph();
-        let c = fixture.left.add_child(Task::group(), 1.0).unwrap();
+        let nested = fixture.left.add_child(Task::group(), 1.0).unwrap();
 
         let (other, _other_reporter, _requester) =
             Progress::new(Task::group(), Arc::new(NopObserver));
-        let o = other
+        let foreign = other
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
 
@@ -802,7 +806,7 @@ mod links {
             );
         }
 
-        let error = fixture.left.link(&o, 1.0).unwrap_err();
+        let error = fixture.left.link(&foreign, 1.0).unwrap_err();
 
         assert_eq!(error, GraphError::ForeignNode);
         assert_eq!(
@@ -828,7 +832,7 @@ mod links {
         assert_eq!(error, GraphError::DuplicateLink);
         assert_eq!(error.to_string(), "the link already exists");
 
-        let error = c.link(&fixture.left, 1.0).unwrap_err();
+        let error = nested.link(&fixture.left, 1.0).unwrap_err();
 
         assert_eq!(error, GraphError::Cycle);
         assert_eq!(error.to_string(), "the link would create a cycle");
@@ -840,34 +844,34 @@ mod links {
     #[test]
     fn opposing_links_commit_exactly_one() {
         let (root, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
-        let g1 = root.add_child(Task::group(), 1.0).unwrap();
-        let g2 = root.add_child(Task::group(), 1.0).unwrap();
+        let first = root.add_child(Task::group(), 1.0).unwrap();
+        let second = root.add_child(Task::group(), 1.0).unwrap();
 
         let barrier = Arc::new(Barrier::new(2));
 
-        let first = {
+        let first_thread = {
             let barrier = Arc::clone(&barrier);
-            let (g1, g2) = (g1.clone(), g2.clone());
+            let (first, second) = (first.clone(), second.clone());
 
             thread::spawn(move || {
                 barrier.wait();
 
-                g1.link(&g2, 1.0)
+                first.link(&second, 1.0)
             })
         };
 
-        let second = {
+        let second_thread = {
             let barrier = Arc::clone(&barrier);
-            let (g1, g2) = (g1.clone(), g2.clone());
+            let (first, second) = (first.clone(), second.clone());
 
             thread::spawn(move || {
                 barrier.wait();
 
-                g2.link(&g1, 1.0)
+                second.link(&first, 1.0)
             })
         };
 
-        let results = [first.join().unwrap(), second.join().unwrap()];
+        let results = [first_thread.join().unwrap(), second_thread.join().unwrap()];
 
         assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
         assert_eq!(
@@ -879,13 +883,13 @@ mod links {
         );
 
         let report = reporter.report();
-        let g1_links = &report.get(g1.id()).unwrap().links;
-        let g2_links = &report.get(g2.id()).unwrap().links;
+        let first_links = &report.get(first.id()).unwrap().links;
+        let second_links = &report.get(second.id()).unwrap().links;
 
-        let g1_to_g2 = g1_links.iter().any(|link| link.child == g2.id());
-        let g2_to_g1 = g2_links.iter().any(|link| link.child == g1.id());
+        let first_to_second = first_links.iter().any(|link| link.child == second.id());
+        let second_to_first = second_links.iter().any(|link| link.child == first.id());
 
-        assert!(g1_to_g2 ^ g2_to_g1);
+        assert!(first_to_second ^ second_to_first);
     }
 
     #[test]
@@ -917,7 +921,7 @@ mod links {
 
         let (other, _other_reporter, _requester) =
             Progress::new(Task::group(), Arc::new(NopObserver));
-        let o = other
+        let foreign = other
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
 
@@ -943,7 +947,7 @@ mod links {
             "link weight must be finite and strictly positive"
         );
 
-        let error = fixture.left.set_link_weight(o.id(), 1.0).unwrap_err();
+        let error = fixture.left.set_link_weight(foreign.id(), 1.0).unwrap_err();
 
         assert_eq!(error, GraphError::UnknownNode);
         assert_eq!(error.to_string(), "no such task in this progress session");
@@ -1085,43 +1089,43 @@ mod actions {
     #[test]
     fn remove_action_by_id() {
         let (observer, erased_observer) = HintCounter::new();
-        let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
+        let (root, reporter, _requester) = Progress::new(Task::group(), erased_observer);
 
-        let p = r
+        let first = root
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
-        let q = r
+        let second = root
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
 
         let token = Arc::new(());
         let captured = Arc::clone(&token);
 
-        let p_id = p.register_action(ActionKind::Cancel, move || {
+        let first_id = first.register_action(ActionKind::Cancel, move || {
             let _ = Arc::strong_count(&captured);
         });
-        let q_id = q.register_action(ActionKind::Pause, || {});
+        let second_id = second.register_action(ActionKind::Pause, || {});
 
         let hints = observer.count();
 
-        p.remove_action(p_id);
+        first.remove_action(first_id);
 
         let report = reporter.report();
 
-        assert!(report.get(p.id()).unwrap().actions.is_empty());
+        assert!(report.get(first.id()).unwrap().actions.is_empty());
         assert_eq!(Arc::strong_count(&token), 1);
         assert_eq!(observer.count(), hints + 1);
 
-        p.remove_action(p_id);
-        p.remove_action(q_id);
+        first.remove_action(first_id);
+        first.remove_action(second_id);
 
         let report = reporter.report();
 
         assert_eq!(observer.count(), hints + 1);
         assert_eq!(
-            report.get(q.id()).unwrap().actions,
+            report.get(second.id()).unwrap().actions,
             vec![ActionDescriptor {
-                id: q_id,
+                id: second_id,
                 kind: ActionKind::Pause,
             }]
         );
@@ -1130,20 +1134,20 @@ mod actions {
     #[test]
     fn pruning_releases_handlers() {
         let (_observer, erased_observer) = HintCounter::new();
-        let (r, _reporter, _requester) = Progress::new(Task::group(), erased_observer);
-        let x = r
+        let (root, _reporter, _requester) = Progress::new(Task::group(), erased_observer);
+        let child = root
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
 
         let token = Arc::new(());
         let captured = Arc::clone(&token);
 
-        x.register_action(ActionKind::Cancel, move || {
+        child.register_action(ActionKind::Cancel, move || {
             let _ = Arc::strong_count(&captured);
         });
 
-        r.unlink(x.id()).unwrap();
-        drop(x);
+        root.unlink(child.id()).unwrap();
+        drop(child);
 
         assert_eq!(Arc::strong_count(&token), 1);
     }
@@ -1254,7 +1258,7 @@ mod retention {
         let report = fixture.reporter.report();
         let record = report
             .get(fixture.shared.id())
-            .expect("expected X's record");
+            .expect("expected the shared task's record");
 
         assert_eq!(record.id, fixture.shared.id());
         assert_eq!(record.kind, TaskKind::Work(determinate(9, 10)));
@@ -1275,53 +1279,59 @@ mod retention {
         fixture.right.unlink(fixture.shared.id()).unwrap();
 
         let probe = Arc::downgrade(&fixture.shared.node);
-        let x_id = fixture.shared.id();
+        let shared_id = fixture.shared.id();
 
         drop(fixture.shared);
 
         assert!(probe.upgrade().is_none());
-        assert_eq!(fixture.left.unlink(x_id), Err(GraphError::UnknownNode));
+        assert_eq!(fixture.left.unlink(shared_id), Err(GraphError::UnknownNode));
 
         let new_child = fixture.left.add_child(Task::group(), 1.0).unwrap();
 
-        assert_ne!(new_child.id(), x_id);
+        assert_ne!(new_child.id(), shared_id);
     }
 
     #[test]
     fn pruning_cascades_and_respects_retention() {
         let (_observer, erased_observer) = HintCounter::new();
-        let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
+        let (root, reporter, _requester) = Progress::new(Task::group(), erased_observer);
 
-        let g = r.add_child(Task::group(), 1.0).unwrap();
-        let w = g.add_child(Task::work(determinate(1, 1)), 1.0).unwrap();
-        let s = g.add_child(Task::work(determinate(1, 1)), 1.0).unwrap();
-        let h = g.add_child(Task::work(determinate(1, 1)), 1.0).unwrap();
+        let group = root.add_child(Task::group(), 1.0).unwrap();
+        let work = group.add_child(Task::work(determinate(1, 1)), 1.0).unwrap();
+        let shared = group.add_child(Task::work(determinate(1, 1)), 1.0).unwrap();
+        let held = group.add_child(Task::work(determinate(1, 1)), 1.0).unwrap();
 
-        r.link(&s, 1.0).unwrap();
+        root.link(&shared, 1.0).unwrap();
 
-        let g_probe = Arc::downgrade(&g.node);
-        let w_probe = Arc::downgrade(&w.node);
-        let s_probe = Arc::downgrade(&s.node);
-        let g_id = g.id();
-        let s_id = s.id();
+        let group_probe = Arc::downgrade(&group.node);
+        let work_probe = Arc::downgrade(&work.node);
+        let shared_probe = Arc::downgrade(&shared.node);
+        let group_id = group.id();
+        let shared_id = shared.id();
 
-        drop(g);
-        drop(w);
-        drop(s);
+        drop(group);
+        drop(work);
+        drop(shared);
 
-        assert_eq!(r.unlink(g_id), Ok(()));
+        assert_eq!(root.unlink(group_id), Ok(()));
 
-        assert!(g_probe.upgrade().is_none());
-        assert!(w_probe.upgrade().is_none());
-        assert!(s_probe.upgrade().is_some());
+        assert!(group_probe.upgrade().is_none());
+        assert!(work_probe.upgrade().is_none());
+        assert!(shared_probe.upgrade().is_some());
 
         let report = reporter.report();
 
-        assert_eq!(report.get(s_id).expect("expected S under R").id, s_id);
-        assert_eq!(report.get(h.id()), None);
-        assert_eq!(h.set_completed(1), Ok(()));
-        assert_eq!(r.link(&h, 1.0), Ok(()));
-        assert!(reporter.report().get(h.id()).is_some());
+        assert_eq!(
+            report
+                .get(shared_id)
+                .expect("expected the shared task under the root")
+                .id,
+            shared_id
+        );
+        assert_eq!(report.get(held.id()), None);
+        assert_eq!(held.set_completed(1), Ok(()));
+        assert_eq!(root.link(&held, 1.0), Ok(()));
+        assert!(reporter.report().get(held.id()).is_some());
     }
 
     #[test]
@@ -1330,7 +1340,7 @@ mod retention {
 
         let (other, _other_reporter, _requester) =
             Progress::new(Task::group(), Arc::new(NopObserver));
-        let o = other
+        let foreign = other
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
 
@@ -1342,7 +1352,10 @@ mod retention {
             fixture.shared.unlink(fixture.cover.id()),
             Err(GraphError::NotAGroup)
         );
-        assert_eq!(fixture.left.unlink(o.id()), Err(GraphError::UnknownNode));
+        assert_eq!(
+            fixture.left.unlink(foreign.id()),
+            Err(GraphError::UnknownNode)
+        );
 
         assert_eq!(fixture.reporter.report(), before);
         assert_eq!(fixture.observer.count(), hints);
@@ -1351,19 +1364,19 @@ mod retention {
     #[test]
     fn root_retained_without_handles() {
         let (_observer, erased_observer) = HintCounter::new();
-        let (r, reporter, _requester) = Progress::new(Task::group(), erased_observer);
-        let root_id = r.id();
-        let c = r
+        let (root, reporter, _requester) = Progress::new(Task::group(), erased_observer);
+        let root_id = root.id();
+        let child = root
             .add_child(Task::work(Completion::Indeterminate), 1.0)
             .unwrap();
-        let c_id = c.id();
+        let child_id = child.id();
 
-        drop(r);
+        drop(root);
 
         let report = reporter.report();
         let ids: HashSet<_> = report.nodes.keys().copied().collect();
 
         assert_eq!(report.root, root_id);
-        assert_eq!(ids, [root_id, c_id].into_iter().collect());
+        assert_eq!(ids, [root_id, child_id].into_iter().collect());
     }
 }
