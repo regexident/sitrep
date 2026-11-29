@@ -34,17 +34,25 @@ pub(crate) struct Graph {
 /// The topology of a session's graph.
 pub(crate) struct Topology {
     /// Every node in the graph, keyed by identifier.
-    pub(crate) entries: HashMap<ProgressId, Entry>,
+    entries: HashMap<ProgressId, Entry>,
 }
 
 /// A node's edges in the topology.
-pub(crate) struct Entry {
+struct Entry {
     /// The node's data.
-    pub(crate) node: Arc<Node>,
+    node: Arc<Node>,
     /// The node's children and the weights of the edges to them.
-    pub(crate) children: Vec<(ProgressId, f64)>,
+    children: Vec<(ProgressId, f64)>,
     /// The identifiers of the node's parents.
-    pub(crate) parents: Vec<ProgressId>,
+    parents: Vec<ProgressId>,
+}
+
+/// A node and its outgoing links captured under one topology read.
+pub(crate) struct Captured {
+    /// The captured node.
+    pub(crate) node: Arc<Node>,
+    /// The node's captured children and edge weights.
+    pub(crate) links: Vec<(ProgressId, f64)>,
 }
 
 /// A node's writable data.
@@ -385,6 +393,48 @@ impl Topology {
         }
 
         false
+    }
+
+    /// Captures the nodes reachable from `root` once, in post-order.
+    pub(crate) fn capture_post_order(&self, root: ProgressId) -> Vec<Captured> {
+        let mut order = Vec::new();
+        let mut visited = HashSet::new();
+        let mut stack = vec![(root, false)];
+
+        while let Some((id, expanded)) = stack.pop() {
+            if expanded {
+                order.push(id);
+
+                continue;
+            }
+
+            if !visited.insert(id) {
+                continue;
+            }
+
+            stack.push((id, true));
+
+            if let Some(entry) = self.entries.get(&id) {
+                for (child, _) in entry.children.iter().rev() {
+                    stack.push((*child, false));
+                }
+            }
+        }
+
+        order
+            .into_iter()
+            .map(|id| {
+                let entry = self
+                    .entries
+                    .get(&id)
+                    .expect("every captured node has a topology entry");
+
+                Captured {
+                    node: Arc::clone(&entry.node),
+                    links: entry.children.clone(),
+                }
+            })
+            .collect()
     }
 }
 
