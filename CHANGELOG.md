@@ -106,7 +106,7 @@ Please make sure to add your changes to the appropriate categories:
 
 ### Other
 
-- n/a
+- Removed the `clap_builder` dev-dependency pin, which no longer constrained dependency resolution.
 
 ## [0.4.0] - 2026-02-03
 
