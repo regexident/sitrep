@@ -6,6 +6,9 @@ use sitrep::test_utils::{make_hierarchy, make_shared_hierarchy, make_stand_alone
 
 const ITERATIONS: usize = 10_000;
 
+// Coprime with the fixture leaf count, so successive iterations touch every leaf before any repeats.
+const LEAF_STRIDE: usize = 13;
+
 pub fn unchanged(criterion: &mut Criterion) {
     let mut group = criterion.benchmark_group("report(): unchanged");
 
@@ -70,7 +73,7 @@ pub fn changed(criterion: &mut Criterion) {
 
         bencher.iter(|| {
             for index in 0..ITERATIONS {
-                let leaf = (index * 13) % leaves.len();
+                let leaf = (index * LEAF_STRIDE) % leaves.len();
 
                 leaves[leaf].increment_completed().unwrap();
 
@@ -86,7 +89,7 @@ pub fn changed(criterion: &mut Criterion) {
 
         bencher.iter(|| {
             for index in 0..ITERATIONS {
-                let leaf = (index * 13) % leaves.len();
+                let leaf = (index * LEAF_STRIDE) % leaves.len();
 
                 leaves[leaf].increment_completed().unwrap();
 
