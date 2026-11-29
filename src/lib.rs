@@ -1,8 +1,8 @@
 #![warn(missing_docs)]
 
-//! Frontend-agnostic progress reporting for trees of units of work.
+//! Frontend-agnostic progress reporting for units of work that form a graph.
 //!
-//! A progress tree is written by workers and read by a frontend that renders
+//! A progress graph is written by workers and read by a frontend that renders
 //! whatever it likes: a terminal, a GUI, a log, or a metrics pipeline. The
 //! crate owns no presentation and spawns no threads. It stores the graph,
 //! applies updates, and tells the frontend when a fresh report may differ.
@@ -12,13 +12,13 @@
 //! [`Progress::new`] takes the root [`Task`] and an [`Observer`], and returns
 //! three handles that divide the work:
 //!
-//! - [`Progress`] writes the tree. It is a cloneable handle: every clone keeps
+//! - [`Progress`] writes the graph. It is a cloneable handle: every clone keeps
 //!   the node and the session alive, and the last handle to drop closes the
 //!   session and releases the observer.
-//! - [`Reporter`] reads the tree. It holds no writer, so it remains usable
+//! - [`Reporter`] reads the graph. It holds no writer, so it remains usable
 //!   after the last writer drops.
-//! - [`ActionRequester`] dispatches actions registered on the tree. It holds
-//!   only a weak reference to the session, so it never keeps the tree alive.
+//! - [`ActionRequester`] dispatches actions registered on the graph. It holds
+//!   only a weak reference to the session, so it never keeps the graph alive.
 //!
 //! ```rust
 //! use std::sync::Arc;
@@ -119,11 +119,11 @@
 //! [`Reporter::report`] returns a flat [`Report`]: a map from [`ProgressId`] to
 //! [`NodeReport`], plus the root identifier. The topology is captured once
 //! under one read lock, then every captured node is sampled once under its own
-//! data lock. The samples are not one atomic instant across the whole tree,
+//! data lock. The samples are not one atomic instant across the whole graph,
 //! but each node's task and actions come from one consistent read.
 //!
 //! The report holds no history. It does not carry deltas, generations, or a
-//! previous version; it describes the tree as it is. Take a report, render it,
+//! previous version; it describes the graph as it is. Take a report, render it,
 //! then wait for the next hint before taking another. After a hint, the first
 //! read taken with no newer hint pending is current, because every change
 //! publishes a hint once the change is visible. Do not drain hints after a

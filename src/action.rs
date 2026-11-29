@@ -204,10 +204,10 @@ pub struct ActionDescriptor {
     pub kind: ActionKind,
 }
 
-/// Requests registered actions of a progress tree.
+/// Requests registered actions of a progress graph.
 ///
 /// A requester holds only a weak reference to its session, so it never keeps
-/// the progress tree or its observer alive. After the last progress handle
+/// the progress graph or its observer alive. After the last progress handle
 /// drops, requests fail with [`RequestError::SessionClosed`].
 ///
 /// Requests name either a specific registration by identifier or an action kind

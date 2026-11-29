@@ -1,4 +1,4 @@
-//! A writer session shared by a progress tree.
+//! A writer session shared by a progress graph.
 
 use std::{
     collections::HashMap,
@@ -28,7 +28,7 @@ pub(crate) struct Registry {
     pub(crate) handlers: HashMap<ActionId, Registration>,
 }
 
-/// Tracks the writers of a progress tree and owns its observer and actions.
+/// Tracks the writers of a progress graph and owns its observer and actions.
 ///
 /// The observer and every action handler are released when the writer count
 /// transitions to zero. Calls into the observer happen after every library

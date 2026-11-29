@@ -7,6 +7,10 @@
 
 Frontend-agnostic progress reporting.
 
+Tasks nest into groups, and a task can appear under more than one group through
+`Progress::link`. A download shared by two build targets is reported once and
+counted from both.
+
 ----
 
 ## Usage
