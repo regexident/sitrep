@@ -2,7 +2,6 @@
 
 use std::{
     borrow::Cow,
-    collections::HashSet,
     fmt,
     sync::{
         atomic::{AtomicUsize, Ordering},
@@ -12,7 +11,6 @@ use std::{
 
 use crate::{
     error::RequestError,
-    graph::Topology,
     session::Session,
     sync_point::{self, SyncPoint},
     ProgressId,
@@ -293,16 +291,14 @@ impl ActionRequester {
         }
 
         let node = session.graph.read(|topology| {
-            if !reachable(topology, session.graph.root(), task) {
+            if !topology.is_reachable(session.graph.root(), task) {
                 return Err(RequestError::TaskUnavailable);
             }
 
             Ok(Arc::clone(
-                &topology
-                    .entries
-                    .get(&task)
-                    .expect("a reachable task is in the topology")
-                    .node,
+                topology
+                    .node(task)
+                    .expect("a reachable task is in the topology"),
             ))
         })?;
 
@@ -323,35 +319,6 @@ impl fmt::Debug for ActionRequester {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("ActionRequester")
     }
-}
-
-/// Returns whether `task` is reachable from `root` by walking parent edges.
-///
-/// A node stays in the topology while a handle or another parent retains it,
-/// so presence in the graph does not by itself make a task reachable.
-fn reachable(topology: &Topology, root: ProgressId, task: ProgressId) -> bool {
-    if !topology.entries.contains_key(&task) {
-        return false;
-    }
-
-    let mut seen = HashSet::new();
-    let mut pending = vec![task];
-
-    while let Some(id) = pending.pop() {
-        if id == root {
-            return true;
-        }
-
-        if !seen.insert(id) {
-            continue;
-        }
-
-        if let Some(entry) = topology.entries.get(&id) {
-            pending.extend(entry.parents.iter().copied());
-        }
-    }
-
-    false
 }
 
 #[cfg(test)]
