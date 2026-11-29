@@ -432,40 +432,40 @@ mod capture {
     #[test]
     fn edits_during_sampling_keep_records_and_aggregates_consistent() {
         let (root, reporter) = new_group();
-        let x = root
+        let first = root
             .add_child(Task::work(determinate(0, 2)).label("x1"), 1.0)
             .unwrap();
-        let y = root
+        let second = root
             .add_child(Task::work(determinate(0, 4)).label("y1"), 1.0)
             .unwrap();
 
-        let x_id = x.id();
-        let y_id = y.id();
+        let first_id = first.id();
+        let second_id = second.id();
 
         let mut hits = 0;
-        let x_in_hook = x.clone();
-        let y_in_hook = y.clone();
+        let first_in_hook = first.clone();
+        let second_in_hook = second.clone();
 
         let hook = sync_point::set_hook(move |point| {
             let SyncPoint::BeforeSample(id) = point else {
                 return;
             };
 
-            if id != x_id && id != y_id {
+            if id != first_id && id != second_id {
                 return;
             }
 
             hits += 1;
 
             if hits == 2 {
-                x_in_hook
+                first_in_hook
                     .update(
                         TaskUpdate::new()
                             .label(Some("x2".into()))
                             .completion(determinate(2, 2)),
                     )
                     .unwrap();
-                y_in_hook
+                second_in_hook
                     .update(
                         TaskUpdate::new()
                             .label(Some("y2".into()))
@@ -479,43 +479,55 @@ mod capture {
 
         drop(hook);
 
-        let x_record = report.get(x_id).expect("expected X's record");
-        let y_record = report.get(y_id).expect("expected Y's record");
+        let first_record = report
+            .get(first_id)
+            .expect("expected the first task's record");
+        let second_record = report
+            .get(second_id)
+            .expect("expected the second task's record");
 
-        let x_old = x_record.label.as_deref() == Some("x1") && x_record.kind == work_kind(0, 2);
-        let x_new = x_record.label.as_deref() == Some("x2") && x_record.kind == work_kind(2, 2);
-        let y_old = y_record.label.as_deref() == Some("y1") && y_record.kind == work_kind(0, 4);
-        let y_new = y_record.label.as_deref() == Some("y2") && y_record.kind == work_kind(1, 4);
+        let first_old =
+            first_record.label.as_deref() == Some("x1") && first_record.kind == work_kind(0, 2);
+        let first_new =
+            first_record.label.as_deref() == Some("x2") && first_record.kind == work_kind(2, 2);
+        let second_old =
+            second_record.label.as_deref() == Some("y1") && second_record.kind == work_kind(0, 4);
+        let second_new =
+            second_record.label.as_deref() == Some("y2") && second_record.kind == work_kind(1, 4);
 
         assert!(
-            (x_old && y_new) || (x_new && y_old),
-            "expected one old and one new record, got X: {x_record:?}, Y: {y_record:?}"
+            (first_old && second_new) || (first_new && second_old),
+            "expected one old and one new record, got X: {first_record:?}, Y: {second_record:?}"
         );
 
         assert_eq!(
             report.root().completed,
-            x_record.completed + y_record.completed
+            first_record.completed + second_record.completed
         );
-        assert_eq!(report.root().total, x_record.total + y_record.total);
+        assert_eq!(
+            report.root().total,
+            first_record.total + second_record.total
+        );
 
-        let expected_fraction = (x_record.fraction.unwrap() + y_record.fraction.unwrap()) / 2.0;
+        let expected_fraction =
+            (first_record.fraction.unwrap() + second_record.fraction.unwrap()) / 2.0;
 
         assert_fraction(report.root().fraction, expected_fraction);
     }
 
     #[test]
     fn batch_edit_is_sampled_whole() {
-        let (x, reporter) = new_work(determinate(0, 5));
+        let (task, reporter) = new_work(determinate(0, 5));
 
-        x.set_label(Some("old".into()));
+        task.set_label(Some("old".into()));
 
-        let x_id = x.id();
+        let task_id = task.id();
         let (edited_sender, edited_receiver) = mpsc::channel();
         let (sampled_sender, sampled_receiver) = mpsc::channel();
 
         let writer = thread::spawn(move || {
             let _hook = sync_point::set_hook(move |point| {
-                if point == SyncPoint::NodeEditReleased(x_id) {
+                if point == SyncPoint::NodeEditReleased(task_id) {
                     edited_sender.send(()).unwrap();
                     sampled_receiver
                         .recv_timeout(Duration::from_secs(5))
@@ -523,7 +535,7 @@ mod capture {
                 }
             });
 
-            x.update(
+            task.update(
                 TaskUpdate::new()
                     .label(Some("new".into()))
                     .completion(determinate(5, 5)),

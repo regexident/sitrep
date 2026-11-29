@@ -75,12 +75,12 @@ fn late_reader_replaces_view_from_one_report() {
         })
     };
 
-    let p = root.add_child(work(), 1.0).unwrap();
-    let q = root.add_child(work(), 1.0).unwrap();
+    let first = root.add_child(work(), 1.0).unwrap();
+    let second = root.add_child(work(), 1.0).unwrap();
 
-    p.set_completed(1).unwrap();
-    q.set_completed(2).unwrap();
-    p.set_completed(2).unwrap();
+    first.set_completed(1).unwrap();
+    second.set_completed(2).unwrap();
+    first.set_completed(2).unwrap();
 
     assert_eq!(receiver.try_recv(), Ok(()));
 
@@ -90,7 +90,7 @@ fn late_reader_replaces_view_from_one_report() {
     assert_eq!((root_report.completed, root_report.total), (4, 4));
     assert_fraction(root_report.fraction, 1.0);
 
-    for child in [p.id(), q.id()] {
+    for child in [first.id(), second.id()] {
         let record = report.get(child).expect("expected a child record");
 
         assert_eq!((record.completed, record.total), (2, 2));
