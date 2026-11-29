@@ -10,25 +10,81 @@ use std::{
 
 use parking_lot::Mutex;
 
-use crate::{graph::Graph, observer::Observer, ActionId, ProgressId};
+use crate::{graph::Graph, observer::Observer, ActionId, ProgressId, RequestError};
 
 /// A shared action handler.
 pub(crate) type Handler = Arc<dyn Fn() + Send + Sync>;
 
 /// A registered action handler bound to one task.
-pub(crate) struct Registration {
+struct Registration {
     /// The task whose report advertises the action.
-    pub(crate) task: ProgressId,
+    task: ProgressId,
     /// The handler to run for the action.
-    pub(crate) handler: Handler,
+    handler: Handler,
 }
 
 /// The action registrations of a session.
 pub(crate) struct Registry {
     /// Whether the session still accepts registrations.
-    pub(crate) open: bool,
+    open: bool,
     /// The registered handlers, keyed by action identifier.
-    pub(crate) handlers: HashMap<ActionId, Registration>,
+    handlers: HashMap<ActionId, Registration>,
+}
+
+impl Registry {
+    /// Returns whether the session still accepts registrations.
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Binds `handler` to the action `id` of `task` while the registry is open.
+    ///
+    /// A closed registry rejects the registration and returns `handler`, which
+    /// the caller drops after every library lock is released.
+    pub(crate) fn register(
+        &mut self,
+        id: ActionId,
+        task: ProgressId,
+        handler: Handler,
+    ) -> Option<Handler> {
+        if !self.open {
+            return Some(handler);
+        }
+
+        self.handlers.insert(id, Registration { task, handler });
+
+        None
+    }
+
+    /// Removes the registration of the action `id` and returns its handler.
+    ///
+    /// The caller drops the returned handler after every library lock is
+    /// released.
+    pub(crate) fn remove(&mut self, id: ActionId) -> Option<Handler> {
+        self.handlers
+            .remove(&id)
+            .map(|registration| registration.handler)
+    }
+
+    /// Returns a clone of the handler registered for the action `id` of `task`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RequestError::SessionClosed`] when the registry is closed, and
+    /// [`RequestError::ActionUnavailable`] when `id` is absent or bound to
+    /// another task.
+    pub(crate) fn claim(&self, id: ActionId, task: ProgressId) -> Result<Handler, RequestError> {
+        if !self.open {
+            return Err(RequestError::SessionClosed);
+        }
+
+        match self.handlers.get(&id) {
+            Some(registration) if registration.task == task => {
+                Ok(Arc::clone(&registration.handler))
+            }
+            _ => Err(RequestError::ActionUnavailable),
+        }
+    }
 }
 
 /// Tracks the writers of a progress graph and owns its observer and actions.
