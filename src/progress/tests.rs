@@ -311,12 +311,11 @@ mod concurrent {
 
     #[test]
     fn concurrent_updates() {
-        let (_observer, erased_observer) = HintCounter::new();
+        let (observer, erased_observer) = HintCounter::new();
 
         let (progress, reporter, _requester) =
             Progress::new(Task::work(Completion::Indeterminate), erased_observer);
 
-        // Spawn multiple threads that update the progress concurrently
         let handles: Vec<_> = (0..10)
             .map(|i| {
                 let progress = progress.clone();
@@ -328,14 +327,22 @@ mod concurrent {
             })
             .collect();
 
-        // Wait for all threads to complete
         for handle in handles {
             handle.join().unwrap();
         }
 
-        // Verify that the progress is still in a valid state
         let report = reporter.report();
-        assert_eq!(report.root, progress.id());
+        let completed = report.root().completed;
+
+        assert!(
+            (0..10).any(|thread| completed == thread * 100 + 99),
+            "expected one thread's last write, got {completed}"
+        );
+        assert_eq!(
+            report.root().kind,
+            TaskKind::Work(Completion::Discovering { completed })
+        );
+        assert_eq!(observer.count(), 1000);
     }
 }
 
