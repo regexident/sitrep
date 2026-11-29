@@ -9,9 +9,12 @@ use std::{
     },
 };
 
+use parking_lot::Mutex;
+
 use crate::{
     error::RequestError,
-    session::Session,
+    graph::Node,
+    session::{Handler, Registry, Session},
     sync_point::{self, SyncPoint},
     ProgressId,
 };
@@ -303,7 +306,7 @@ impl ActionRequester {
             ))
         })?;
 
-        let (handler, action) = node.claim_action(&selector, &session.registry)?;
+        let (handler, action) = claim(&node, &selector, &session.registry)?;
 
         drop(node);
         drop(session);
@@ -314,6 +317,41 @@ impl ActionRequester {
 
         Ok(())
     }
+}
+
+/// Resolves `selector` against `node`'s advertised actions and claims its
+/// handler from `registry` under one node data lock.
+///
+/// The registry is locked after node data. Holding the data lock across both
+/// steps keeps a concurrent registration from retiring the resolved identifier
+/// before it is claimed.
+///
+/// # Errors
+///
+/// Returns [`RequestError::ActionUnavailable`] when a kind selector matches no
+/// advertised action or the claim finds no matching registration, and
+/// [`RequestError::SessionClosed`] when the registry is closed.
+fn claim(
+    node: &Node,
+    selector: &ActionSelector,
+    registry: &Mutex<Registry>,
+) -> Result<(Handler, ActionId), RequestError> {
+    node.with_data(|data| {
+        let action = match selector {
+            ActionSelector::Id(id) => *id,
+            ActionSelector::Kind(kind) => data
+                .actions
+                .iter()
+                .find(|action| action.kind.same_slot(kind))
+                .map(|action| action.id)
+                .ok_or(RequestError::ActionUnavailable)?,
+        };
+
+        registry
+            .lock()
+            .claim(action, node.id())
+            .map(|handler| (handler, action))
+    })
 }
 
 impl fmt::Debug for ActionRequester {
