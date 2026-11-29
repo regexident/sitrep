@@ -118,21 +118,31 @@ impl Registry {
     }
 }
 
+/// The graph and action registry that action requests resolve against.
+///
+/// Requesters hold the dispatch weakly, so an in-flight request never keeps the
+/// session or its observer alive.
+pub(crate) struct Dispatch {
+    /// The graph whose nodes may receive action requests.
+    pub(crate) graph: Arc<Graph>,
+    /// The action registrations, open while the session has writers.
+    pub(crate) registry: Mutex<Registry>,
+}
+
 /// Tracks the writers of a progress graph and owns its observer and actions.
 ///
-/// The observer and every action handler are released when the writer count
-/// transitions to zero. Calls into the observer happen after every library
-/// lock is released, so an observer may re-enter the writer without
-/// deadlocking.
+/// Only progress handles own the session, so the observer is released when the
+/// last handle drops, even while an action request is in flight. The registry
+/// closes and releases every action handler when the writer count reaches
+/// zero. The observer is called with no library lock held, so an observer may
+/// re-enter the writer without deadlocking.
 pub(crate) struct Session {
     /// The number of live progress handles in the session.
     writers: AtomicUsize,
-    /// The graph whose nodes may receive action requests.
-    pub(crate) graph: Arc<Graph>,
-    /// The shared observer, present until the last writer drops.
-    observer: Mutex<Option<Arc<dyn Observer>>>,
-    /// The action registrations, present while the session is open.
-    pub(crate) registry: Mutex<Registry>,
+    /// The shared observer, released when the session drops.
+    observer: Arc<dyn Observer>,
+    /// The graph and registry shared with action requesters.
+    pub(crate) dispatch: Arc<Dispatch>,
 }
 
 impl Session {
@@ -140,11 +150,13 @@ impl Session {
     pub(crate) fn new(observer: Arc<dyn Observer>, graph: Arc<Graph>) -> Arc<Self> {
         Arc::new(Self {
             writers: AtomicUsize::new(1),
-            graph,
-            observer: Mutex::new(Some(observer)),
-            registry: Mutex::new(Registry {
-                open: true,
-                handlers: HashMap::new(),
+            observer,
+            dispatch: Arc::new(Dispatch {
+                graph,
+                registry: Mutex::new(Registry {
+                    open: true,
+                    handlers: HashMap::new(),
+                }),
             }),
         })
     }
@@ -156,36 +168,22 @@ impl Session {
 
     /// Releases one writer handle.
     ///
-    /// When the last writer is released the registry closes, and every action
-    /// handler and the observer are taken under their locks. Both are dropped
-    /// only after the locks are released.
+    /// When the last writer is released the registry closes and every action
+    /// handler is taken under the registry lock. The handlers are dropped only
+    /// after the lock is released.
     pub(crate) fn release_writer(&self) {
         if self.writers.fetch_sub(1, Ordering::AcqRel) != 1 {
             return;
         }
 
-        let handlers = self.registry.lock().close();
-
-        let observer = {
-            let mut observer = self.observer.lock();
-
-            observer.take()
-        };
+        let handlers = self.dispatch.registry.lock().close();
 
         drop(handlers);
-        drop(observer);
     }
 
     /// Signals the observer that a fresh report may differ.
-    ///
-    /// The observer lock is released before the observer runs. A closed
-    /// session has no observer and ignores the hint.
     pub(crate) fn notify(&self) {
-        let observer = self.observer.lock().clone();
-
-        if let Some(observer) = observer {
-            observer.notify();
-        }
+        self.observer.notify();
     }
 
     /// Removes the registrations bound to `tasks` and returns their handlers.
@@ -193,7 +191,7 @@ impl Session {
     /// The caller drops the returned handlers after every library lock is
     /// released.
     pub(crate) fn retire(&self, tasks: &[ProgressId]) -> Vec<Handler> {
-        self.registry.lock().retire(tasks)
+        self.dispatch.registry.lock().retire(tasks)
     }
 }
 
