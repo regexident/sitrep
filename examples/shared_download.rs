@@ -33,14 +33,21 @@ fn main() {
 
     let download_id = download.id();
 
-    // A hint carries no payload, so the reader samples a fresh report each time.
+    // A hint carries no payload, so the reader samples a fresh report on each hint
+    // and keeps the highest completed count it saw for the shared download.
     let reader_reporter = reporter.clone();
     let reader_handle = thread::spawn(move || {
+        let mut max_completed = 0;
+
         while receiver.recv().is_ok() {
             let report = reader_reporter.report();
 
-            let _ = report.get(download_id);
+            if let Some(download) = report.get(download_id) {
+                max_completed = max_completed.max(download.completed);
+            }
         }
+
+        max_completed
     });
 
     // The worker owns the download handle. Dropping it when the thread ends
@@ -66,7 +73,7 @@ fn main() {
     drop(target_b);
     drop(root);
 
-    reader_handle.join().unwrap();
+    let max_completed = reader_handle.join().unwrap();
 
     let report = reporter.report();
     let download = report
@@ -84,4 +91,5 @@ fn main() {
         total = download.total,
         fraction = report.root().fraction.unwrap_or(0.0),
     );
+    println!("reader observed up to {max_completed}/{TOTAL} completed");
 }
