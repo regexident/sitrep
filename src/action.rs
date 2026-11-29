@@ -6,7 +6,7 @@ use std::{
     fmt,
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Weak,
+        Arc, Weak,
     },
 };
 
@@ -237,8 +237,8 @@ impl ActionRequester {
     /// The handler runs synchronously on the calling thread, after every
     /// library lock is released and after the request stops holding the
     /// session. A handler may therefore re-enter the library. The handler runs
-    /// at most once, and only for the registration that was live when the
-    /// request was admitted.
+    /// at most once, and only for the registration the task advertises when the
+    /// request claims it.
     ///
     /// Dispatch never changes task state and never sends a hint. A handler
     /// signals the worker, and the worker publishes any state change through
@@ -249,7 +249,8 @@ impl ActionRequester {
     /// Returns [`RequestError::SessionClosed`] when the progress session is
     /// closed, [`RequestError::TaskUnavailable`] when `task` is not reachable
     /// from the root, and [`RequestError::ActionUnavailable`] when `action` is
-    /// not registered on `task` or the task does not advertise that kind.
+    /// not registered on `task`, when the task does not advertise that kind, or
+    /// when the task leaves the graph before its handler is claimed.
     ///
     /// # Panics
     ///
@@ -287,31 +288,27 @@ impl ActionRequester {
         let selector = action.into();
         let session = self.session.upgrade().ok_or(RequestError::SessionClosed)?;
 
-        let (handler, action) = session.graph.read(|topology| {
-            if !session.registry.lock().is_open() {
-                return Err(RequestError::SessionClosed);
-            }
+        if !session.registry.lock().is_open() {
+            return Err(RequestError::SessionClosed);
+        }
 
+        let node = session.graph.read(|topology| {
             if !reachable(topology, session.graph.root(), task) {
                 return Err(RequestError::TaskUnavailable);
             }
 
-            let action = match &selector {
-                ActionSelector::Id(id) => *id,
-                ActionSelector::Kind(kind) => topology
+            Ok(Arc::clone(
+                &topology
                     .entries
                     .get(&task)
-                    .and_then(|entry| entry.node.find_action(kind))
-                    .ok_or(RequestError::ActionUnavailable)?,
-            };
-
-            session
-                .registry
-                .lock()
-                .claim(action, task)
-                .map(|handler| (handler, action))
+                    .expect("a reachable task is in the topology")
+                    .node,
+            ))
         })?;
 
+        let (handler, action) = node.claim_action(&selector, &session.registry)?;
+
+        drop(node);
         drop(session);
 
         sync_point::hit(SyncPoint::HandlerClaimed(action));

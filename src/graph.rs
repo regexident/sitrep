@@ -15,8 +15,9 @@ use std::{
 use parking_lot::{Mutex, RwLock};
 
 use crate::{
-    action::{ActionDescriptor, ActionId, ActionKind},
-    error::GraphError,
+    action::{ActionDescriptor, ActionId, ActionSelector},
+    error::{GraphError, RequestError},
+    session::{Handler, Registry},
     sync_point::{self, SyncPoint},
     task::{Task, TaskKind},
     ProgressId,
@@ -406,14 +407,39 @@ impl Node {
         result
     }
 
-    /// Returns the identifier of the action advertised for `kind`, if any.
-    pub(crate) fn find_action(&self, kind: &ActionKind) -> Option<ActionId> {
+    /// Resolves `selector` against the node's advertised actions and claims its
+    /// handler from `registry` under one node data lock.
+    ///
+    /// The registry is locked after node data. Holding the data lock across
+    /// both steps keeps a concurrent registration from retiring the resolved
+    /// identifier before it is claimed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RequestError::ActionUnavailable`] when a kind selector matches
+    /// no advertised action or the claim finds no matching registration, and
+    /// [`RequestError::SessionClosed`] when the registry is closed.
+    pub(crate) fn claim_action(
+        &self,
+        selector: &ActionSelector,
+        registry: &Mutex<Registry>,
+    ) -> Result<(Handler, ActionId), RequestError> {
         let data = self.data.lock();
 
-        data.actions
-            .iter()
-            .find(|action| action.kind.same_slot(kind))
-            .map(|action| action.id)
+        let action = match selector {
+            ActionSelector::Id(id) => *id,
+            ActionSelector::Kind(kind) => data
+                .actions
+                .iter()
+                .find(|action| action.kind.same_slot(kind))
+                .map(|action| action.id)
+                .ok_or(RequestError::ActionUnavailable)?,
+        };
+
+        registry
+            .lock()
+            .claim(action, self.id)
+            .map(|handler| (handler, action))
     }
 
     /// Clones the node's task and action descriptors under one data lock.
