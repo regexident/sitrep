@@ -352,6 +352,42 @@ fn reaches(topology: &Topology, from: ProgressId, target: ProgressId) -> bool {
     false
 }
 
+impl Topology {
+    /// Returns the node with `id`, if it is in the topology.
+    pub(crate) fn node(&self, id: ProgressId) -> Option<&Arc<Node>> {
+        self.entries.get(&id).map(|entry| &entry.node)
+    }
+
+    /// Returns whether `task` is reachable from `root` by walking parent edges.
+    ///
+    /// A node stays in the topology while a handle or another parent retains it,
+    /// so presence in the graph does not by itself make a task reachable.
+    pub(crate) fn is_reachable(&self, root: ProgressId, task: ProgressId) -> bool {
+        if !self.entries.contains_key(&task) {
+            return false;
+        }
+
+        let mut seen = HashSet::new();
+        let mut pending = vec![task];
+
+        while let Some(id) = pending.pop() {
+            if id == root {
+                return true;
+            }
+
+            if !seen.insert(id) {
+                continue;
+            }
+
+            if let Some(entry) = self.entries.get(&id) {
+                pending.extend(entry.parents.iter().copied());
+            }
+        }
+
+        false
+    }
+}
+
 impl Node {
     /// Creates a node owning `task` with one live handle.
     fn new(task: Task) -> Arc<Self> {
