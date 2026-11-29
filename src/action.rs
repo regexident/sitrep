@@ -215,6 +215,27 @@ pub struct ActionDescriptor {
 /// stale by the time a frontend submits a request, so admission checks that the
 /// task is still reachable from the root and that the selected action is still
 /// registered on that task.
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use sitrep::{ActionKind, NopObserver, Progress, RequestError, Task};
+///
+/// let (progress, _reporter, requester) = Progress::new(Task::group(), Arc::new(NopObserver));
+/// let task = progress.id();
+/// let cancel = progress.register_action(ActionKind::Cancel, || {});
+///
+/// assert_eq!(requester.request(task, cancel), Ok(()));
+///
+/// drop(progress);
+///
+/// assert_eq!(
+///     requester.request(task, cancel),
+///     Err(RequestError::SessionClosed)
+/// );
+/// ```
 #[derive(Clone)]
 pub struct ActionRequester {
     /// The graph and registry of the session whose actions may be requested.
