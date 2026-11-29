@@ -773,14 +773,7 @@ impl std::fmt::Debug for Progress {
 pub mod test_utils {
     use super::*;
 
-    #[doc(hidden)]
-    pub struct NopObserver;
-
-    impl Observer for NopObserver {
-        fn notify(&self) {
-            std::hint::black_box(());
-        }
-    }
+    use crate::observer::NopObserver;
 
     fn leaf_task() -> Task {
         Task::work(Completion::Determinate {
