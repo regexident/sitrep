@@ -16,6 +16,31 @@ use crate::{
 };
 
 /// A flat report of a progress graph.
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use sitrep::{Completion, NopObserver, Progress, Task};
+///
+/// let (root, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
+/// let child = root
+///     .add_child(
+///         Task::work(Completion::Determinate {
+///             completed: 1,
+///             total: 4,
+///         }),
+///         1.0,
+///     )
+///     .unwrap();
+///
+/// let report = reporter.report();
+///
+/// assert_eq!(report.root, root.id());
+/// assert_eq!(report.nodes.len(), 2);
+/// assert_eq!(report.get(child.id()).unwrap().fraction, Some(0.25));
+/// ```
 #[derive(Clone, PartialEq, Debug)]
 pub struct Report {
     /// The identifier of the reported root.
@@ -76,6 +101,31 @@ impl Report {
 }
 
 /// The report of a single node.
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use sitrep::{Completion, NopObserver, Progress, Task, TaskKind};
+///
+/// let (root, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
+/// let child = root
+///     .add_child(
+///         Task::work(Completion::Determinate {
+///             completed: 1,
+///             total: 4,
+///         }),
+///         1.0,
+///     )
+///     .unwrap();
+///
+/// let root_report = reporter.report().root().clone();
+///
+/// assert_eq!(root_report.kind, TaskKind::Group);
+/// assert_eq!((root_report.completed, root_report.total), (1, 4));
+/// assert_eq!(root_report.fraction, Some(0.25));
+/// ```
 #[derive(Clone, PartialEq, Debug)]
 pub struct NodeReport {
     /// The node's identifier.
@@ -136,6 +186,27 @@ impl NodeReport {
 }
 
 /// A weighted edge from a node to one of its children.
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use sitrep::{Completion, Link, NopObserver, Progress, Task};
+///
+/// let (root, reporter, _requester) = Progress::new(Task::group(), Arc::new(NopObserver));
+/// let child = root
+///     .add_child(Task::work(Completion::Indeterminate), 2.0)
+///     .unwrap();
+///
+/// assert_eq!(
+///     reporter.report().root().links,
+///     vec![Link {
+///         child: child.id(),
+///         weight: 2.0,
+///     }]
+/// );
+/// ```
 #[derive(Copy, Clone, PartialEq, Debug)]
 pub struct Link {
     /// The child's identifier.
@@ -180,6 +251,24 @@ pub(crate) fn weighted_mean(entries: impl Iterator<Item = (Option<f64>, f64)>) -
 ///
 /// A reporter shares the session's graph but owns no writer handle, so it
 /// stays usable after the last progress handle drops.
+///
+/// # Examples
+///
+/// ```
+/// use std::sync::Arc;
+///
+/// use sitrep::{Completion, NopObserver, Progress, Task};
+///
+/// let (progress, reporter, _requester) = Progress::new(
+///     Task::work(Completion::Indeterminate),
+///     Arc::new(NopObserver),
+/// );
+///
+/// progress.set_label(Some("done".into()));
+/// drop(progress);
+///
+/// assert_eq!(reporter.report().root().label.as_deref(), Some("done"));
+/// ```
 #[derive(Clone)]
 pub struct Reporter {
     /// The graph reported on.
