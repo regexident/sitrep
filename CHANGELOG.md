@@ -61,6 +61,7 @@ Please make sure to add your changes to the appropriate categories:
 - Changed reports to support shared tasks: each task is sampled once per report and appears once in `Report::nodes`, while every parent aggregates it through its own `Link` weight.
 - Changed action requests to run their handler synchronously on the calling thread after every library lock is released, so handlers may re-enter the library; dispatch never changes task state and never sends a hint.
 - Changed action lifetimes: handlers are released when their task leaves the graph or when the last `Progress` handle drops.
+- Bumped MSRV from `1.72.0` to `1.77.0`.
 
 ### Deprecated
 

@@ -83,9 +83,9 @@ Please refer to the documentation on [docs.rs](https://docs.rs/sitrep).
 
 ## Minimum supported Rust version
 
-The minimum supported Rust version is Rust 1.72.
+The minimum supported Rust version is Rust 1.77.
 
-The committed `Cargo.lock` is checked with `cargo +1.72.0 check --lib --locked`.
+The committed `Cargo.lock` is checked with `cargo +1.77.0 check --lib --locked`.
 That resolution uses `parking_lot` 0.12.5 and `tracing` 0.1.44.
 
 ## Contributing
