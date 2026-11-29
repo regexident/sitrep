@@ -2,7 +2,7 @@
 
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 
-/// Types for observing changes of a progress graph.
+/// Receives hints that a progress graph changed.
 ///
 /// A notification is a hint that carries no task identity, order, or
 /// reconstruction data. It only means that a fresh report may differ from
