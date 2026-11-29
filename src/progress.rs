@@ -45,15 +45,15 @@ pub struct Progress {
     node: Arc<Node>,
     /// The graph shared by every handle in the session.
     graph: Arc<Graph>,
-    /// The session shared by every handle in the tree.
+    /// The session shared by every handle in the graph.
     session: Arc<Session>,
 }
 
 impl Progress {
     /// Creates a progress for `task` and starts a session with `observer`.
     ///
-    /// Returns the progress handle, a `Reporter` for the same tree, and an
-    /// `ActionRequester` for the actions registered on the tree.
+    /// Returns the progress handle, a `Reporter` for the same graph, and an
+    /// `ActionRequester` for the actions registered on the graph.
     ///
     /// # Examples
     ///

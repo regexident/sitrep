@@ -15,7 +15,7 @@ use crate::{
     ProgressId,
 };
 
-/// A flat report of a progress tree.
+/// A flat report of a progress graph.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Report {
     /// The identifier of the reported root.
@@ -176,7 +176,7 @@ pub(crate) fn weighted_mean(entries: impl Iterator<Item = (Option<f64>, f64)>) -
     Some((weighted_sum / total_weight).clamp(0.0, 1.0))
 }
 
-/// Generates reports for a progress tree.
+/// Generates reports for a progress graph.
 ///
 /// A reporter shares the session's graph but owns no writer handle, so it
 /// stays usable after the last progress handle drops.
@@ -191,7 +191,7 @@ impl Reporter {
         Self { graph }
     }
 
-    /// Generates the full report for the progress tree.
+    /// Generates the full report for the progress graph.
     ///
     /// # Examples
     ///
