@@ -44,8 +44,6 @@ impl ProgressId {
 pub struct Progress {
     /// The node written through this handle.
     node: Arc<Node>,
-    /// The graph shared by every handle in the session.
-    graph: Arc<Graph>,
     /// The session shared by every handle in the graph.
     session: Arc<Session>,
 }
@@ -74,15 +72,11 @@ impl Progress {
     /// ```
     pub fn new(task: Task, observer: Arc<dyn Observer>) -> (Self, Reporter, ActionRequester) {
         let (graph, node) = Graph::new(task);
-        let session = Session::new(observer, Arc::clone(&graph));
         let reporter = Reporter::new(Arc::clone(&graph));
+        let session = Session::new(observer, graph);
         let requester = ActionRequester::new(Arc::downgrade(&session.dispatch));
 
-        let progress = Self {
-            node,
-            graph,
-            session,
-        };
+        let progress = Self { node, session };
 
         (progress, reporter, requester)
     }
@@ -125,11 +119,10 @@ impl Progress {
         let session = Arc::clone(&self.session);
         session.acquire_writer();
 
-        let child = Self {
-            node: self.graph.add_child(self.node.id(), task, weight),
-            graph: Arc::clone(&self.graph),
-            session,
-        };
+        let graph = &session.dispatch.graph;
+        let node = graph.add_child(self.node.id(), task, weight);
+
+        let child = Self { node, session };
 
         child.session.notify();
 
@@ -183,7 +176,7 @@ impl Progress {
         self.require_group()?;
         validate_weight(weight)?;
 
-        if !Arc::ptr_eq(&self.graph, &child.graph) {
+        if !Arc::ptr_eq(&self.session, &child.session) {
             return Err(GraphError::ForeignNode);
         }
 
@@ -191,7 +184,9 @@ impl Progress {
             return Err(GraphError::SelfLink);
         }
 
-        self.graph.link(self.node.id(), child.node.id(), weight)?;
+        let graph = &self.session.dispatch.graph;
+
+        graph.link(self.node.id(), child.node.id(), weight)?;
 
         self.session.notify();
 
@@ -230,7 +225,9 @@ impl Progress {
         self.require_group()?;
         validate_weight(weight)?;
 
-        if self.graph.set_link_weight(self.node.id(), child, weight)? {
+        let graph = &self.session.dispatch.graph;
+
+        if graph.set_link_weight(self.node.id(), child, weight)? {
             self.session.notify();
         }
 
@@ -273,7 +270,8 @@ impl Progress {
     pub fn unlink(&self, child: ProgressId) -> Result<(), GraphError> {
         self.require_group()?;
 
-        let (changed, pruned) = self.graph.unlink(self.node.id(), child)?;
+        let graph = &self.session.dispatch.graph;
+        let (changed, pruned) = graph.unlink(self.node.id(), child)?;
 
         let handlers = self.retire_registrations(&pruned);
 
@@ -739,7 +737,6 @@ impl Clone for Progress {
 
         Self {
             node: Arc::clone(&self.node),
-            graph: Arc::clone(&self.graph),
             session: Arc::clone(&self.session),
         }
     }
@@ -752,7 +749,8 @@ impl Drop for Progress {
         self.session.release_writer();
 
         if last_handle {
-            let pruned = self.graph.prune_unretained(self.node.id());
+            let graph = &self.session.dispatch.graph;
+            let pruned = graph.prune_unretained(self.node.id());
 
             let handlers = self.retire_registrations(&pruned);
 
