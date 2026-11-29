@@ -158,9 +158,12 @@
 //! A task can advertise actions such as cancel or pause. Registering a handler
 //! with [`Progress::register_action`] gives it an [`ActionId`], which the
 //! frontend reads from the report and submits to [`ActionRequester::request`].
-//! A handler signals work owned by the application; it does not itself change
-//! task state, and dispatch sends no hint. The worker observes the signal,
-//! performs the work, and publishes state through the ordinary update methods.
+//! A request may also name an [`ActionKind`], which is resolved against the task
+//! when the request is admitted. [`NodeReport::get_action`] is a shorthand for
+//! finding an advertised action by kind. A handler signals work owned by the
+//! application; it does not itself change task state, and dispatch sends no
+//! hint. The worker observes the signal, performs the work, and publishes state
+//! through the ordinary update methods.
 //!
 //! Requests return typed errors: [`RequestError::SessionClosed`] after the last
 //! writer drops, [`RequestError::TaskUnavailable`] when the task is no longer
