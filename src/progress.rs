@@ -14,7 +14,7 @@ use crate::{
     graph::{Graph, Node},
     observer::Observer,
     report::Reporter,
-    session::{Registration, Session},
+    session::{Handler, Registration, Session},
     task::{Completion, State, Task, TaskKind, TaskUpdate},
 };
 
@@ -346,7 +346,7 @@ impl Progress {
         kind: ActionKind,
         handler: impl Fn() + Send + Sync + 'static,
     ) -> ActionId {
-        let handler: Arc<dyn Fn() + Send + Sync> = Arc::new(handler);
+        let handler: Handler = Arc::new(handler);
 
         let (id, retired) = self.node.edit(|data| {
             let id = ActionId::new_unique();
@@ -734,7 +734,7 @@ impl Progress {
     ///
     /// The caller drops the returned handlers after every library lock is
     /// released.
-    fn retire_registrations(&self, pruned: &[Arc<Node>]) -> Vec<Arc<dyn Fn() + Send + Sync>> {
+    fn retire_registrations(&self, pruned: &[Arc<Node>]) -> Vec<Handler> {
         if pruned.is_empty() {
             return Vec::new();
         }

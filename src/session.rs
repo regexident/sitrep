@@ -12,12 +12,15 @@ use parking_lot::Mutex;
 
 use crate::{graph::Graph, observer::Observer, ActionId, ProgressId};
 
+/// A shared action handler.
+pub(crate) type Handler = Arc<dyn Fn() + Send + Sync>;
+
 /// A registered action handler bound to one task.
 pub(crate) struct Registration {
     /// The task whose report advertises the action.
     pub(crate) task: ProgressId,
     /// The handler to run for the action.
-    pub(crate) handler: Arc<dyn Fn() + Send + Sync>,
+    pub(crate) handler: Handler,
 }
 
 /// The action registrations of a session.
@@ -108,7 +111,7 @@ impl Session {
     ///
     /// The caller drops the returned handlers after every library lock is
     /// released.
-    pub(crate) fn retire(&self, tasks: &[ProgressId]) -> Vec<Arc<dyn Fn() + Send + Sync>> {
+    pub(crate) fn retire(&self, tasks: &[ProgressId]) -> Vec<Handler> {
         let mut registry = self.registry.lock();
 
         let retired: Vec<ActionId> = registry
