@@ -9,11 +9,11 @@ fn id_monotonically_increments() {
     let ids: Vec<_> = (0..1000).map(|_| ProgressId::new_unique()).collect();
 
     for window in ids.windows(2) {
-        let [prev, next] = window else {
+        let [previous, next] = window else {
             panic!("expected window of size 2");
         };
 
-        assert!(prev.0 < next.0);
+        assert!(previous.0 < next.0);
     }
 }
 
