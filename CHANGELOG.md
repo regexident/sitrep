@@ -36,7 +36,9 @@ Please make sure to add your changes to the appropriate categories:
 - Added `ActionId`, `ActionKind` (`Cancel`, `Pause`, `Resume` & `Custom { key, label }`) and `ActionDescriptor` for advertising actions on tasks.
 - Added `Progress::register_action(kind, handler)` and `Progress::remove_action(id)` for registering action handlers; registering a kind that the task already advertises replaces the earlier registration.
 - Added the `NodeReport::actions` field, exposing the actions a task advertises.
+- Added `NodeReport::get_action(kind)` for finding an advertised action by kind.
 - Added `ActionRequester`, returned by `Progress::new()`, with `request(task, action)` for dispatching a registered action.
+- Added `ActionSelector` (`Id` & `Kind`) and made `ActionRequester::request` accept an `ActionId` or `ActionKind`; a kind is resolved against the task when the request is admitted.
 - Added `RequestError` (`SessionClosed`, `TaskUnavailable` & `ActionUnavailable`) for rejected action requests.
 
 ### Changed
