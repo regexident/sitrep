@@ -2,14 +2,14 @@
 
 use std::{
     borrow::{Borrow, Cow},
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fmt,
     sync::Arc,
 };
 
 use crate::{
     action::{ActionDescriptor, ActionKind},
-    graph::{Graph, Node, Topology},
+    graph::Graph,
     sync_point::{self, SyncPoint},
     task::{State, TaskKind},
     ProgressId,
@@ -212,7 +212,9 @@ impl Reporter {
     #[must_use]
     pub fn report(&self) -> Report {
         let root = self.graph.root();
-        let captured = self.graph.read(|topology| capture(topology, root));
+        let captured = self
+            .graph
+            .read(|topology| topology.capture_post_order(root));
 
         let mut nodes: HashMap<ProgressId, NodeReport> = HashMap::with_capacity(captured.len());
 
@@ -275,56 +277,6 @@ impl fmt::Debug for Reporter {
             .field("root", &self.graph.root())
             .finish()
     }
-}
-
-/// A node and its outgoing links captured under one topology read.
-struct Captured {
-    /// The captured node.
-    node: Arc<Node>,
-    /// The node's captured children and edge weights.
-    links: Vec<(ProgressId, f64)>,
-}
-
-/// Captures the root-reachable nodes of `topology` once, in post-order.
-fn capture(topology: &Topology, root: ProgressId) -> Vec<Captured> {
-    let mut order = Vec::new();
-    let mut visited = HashSet::new();
-    let mut stack = vec![(root, false)];
-
-    while let Some((id, expanded)) = stack.pop() {
-        if expanded {
-            order.push(id);
-
-            continue;
-        }
-
-        if !visited.insert(id) {
-            continue;
-        }
-
-        stack.push((id, true));
-
-        if let Some(entry) = topology.entries.get(&id) {
-            for (child, _) in entry.children.iter().rev() {
-                stack.push((*child, false));
-            }
-        }
-    }
-
-    order
-        .into_iter()
-        .map(|id| {
-            let entry = topology
-                .entries
-                .get(&id)
-                .expect("every captured node has a topology entry");
-
-            Captured {
-                node: Arc::clone(&entry.node),
-                links: entry.children.clone(),
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]
