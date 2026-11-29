@@ -6,13 +6,13 @@ use sitrep::test_utils::{make_hierarchy, make_shared_hierarchy, make_stand_alone
 
 const ITERATIONS: usize = 10_000;
 
-pub fn unchanged(c: &mut Criterion) {
-    let mut group = c.benchmark_group("report(): unchanged");
+pub fn unchanged(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("report(): unchanged");
 
-    group.bench_function("stand-alone", |b| {
+    group.bench_function("stand-alone", |bencher| {
         let (progress, reporter, _) = make_stand_alone();
 
-        b.iter(|| {
+        bencher.iter(|| {
             for _ in 0..ITERATIONS {
                 black_box(reporter.report());
             }
@@ -21,10 +21,10 @@ pub fn unchanged(c: &mut Criterion) {
         drop(progress);
     });
 
-    group.bench_function("hierarchy", |b| {
+    group.bench_function("hierarchy", |bencher| {
         let (leaves, reporter, _) = make_hierarchy();
 
-        b.iter(|| {
+        bencher.iter(|| {
             for _ in 0..ITERATIONS {
                 black_box(reporter.report());
             }
@@ -33,10 +33,10 @@ pub fn unchanged(c: &mut Criterion) {
         drop(leaves);
     });
 
-    group.bench_function("shared hierarchy", |b| {
+    group.bench_function("shared hierarchy", |bencher| {
         let (leaves, reporter, _) = make_shared_hierarchy();
 
-        b.iter(|| {
+        bencher.iter(|| {
             for _ in 0..ITERATIONS {
                 black_box(reporter.report());
             }
@@ -48,13 +48,13 @@ pub fn unchanged(c: &mut Criterion) {
     group.finish();
 }
 
-pub fn changed(c: &mut Criterion) {
-    let mut group = c.benchmark_group("report(): changed");
+pub fn changed(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("report(): changed");
 
-    group.bench_function("stand-alone", |b| {
+    group.bench_function("stand-alone", |bencher| {
         let (progress, reporter, _) = make_stand_alone();
 
-        b.iter(|| {
+        bencher.iter(|| {
             for _ in 0..ITERATIONS {
                 progress.increment_completed().unwrap();
 
@@ -65,10 +65,10 @@ pub fn changed(c: &mut Criterion) {
         drop(progress);
     });
 
-    group.bench_function("hierarchy", |b| {
+    group.bench_function("hierarchy", |bencher| {
         let (leaves, reporter, _) = make_hierarchy();
 
-        b.iter(|| {
+        bencher.iter(|| {
             for index in 0..ITERATIONS {
                 let leaf = (index * 13) % leaves.len();
 
@@ -81,10 +81,10 @@ pub fn changed(c: &mut Criterion) {
         drop(leaves);
     });
 
-    group.bench_function("shared hierarchy", |b| {
+    group.bench_function("shared hierarchy", |bencher| {
         let (leaves, reporter, _) = make_shared_hierarchy();
 
-        b.iter(|| {
+        bencher.iter(|| {
             for index in 0..ITERATIONS {
                 let leaf = (index * 13) % leaves.len();
 

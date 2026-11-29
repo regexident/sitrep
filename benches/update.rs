@@ -5,18 +5,18 @@ use sitrep::test_utils::{make_hierarchy, make_stand_alone};
 const THREAD_STEPS: [usize; 5] = [1, 2, 4, 8, 16];
 const ITERATIONS: usize = 10_000;
 
-pub fn stand_alone(c: &mut Criterion) {
-    let mut group = c.benchmark_group("update(): stand-alone");
+pub fn stand_alone(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("update(): stand-alone");
 
     for threads in THREAD_STEPS {
         group.throughput(Throughput::Elements(threads as u64));
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{threads} threads")),
             &threads,
-            |b, &threads| {
+            |bencher, &threads| {
                 let (progress, _, _) = make_stand_alone();
 
-                b.iter(|| {
+                bencher.iter(|| {
                     let mut handles = Vec::with_capacity(threads);
 
                     for _ in 0..threads {
@@ -42,18 +42,18 @@ pub fn stand_alone(c: &mut Criterion) {
     group.finish();
 }
 
-pub fn independent_leaves(c: &mut Criterion) {
-    let mut group = c.benchmark_group("update(): independent leaves");
+pub fn independent_leaves(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("update(): independent leaves");
 
     for threads in THREAD_STEPS {
         group.throughput(Throughput::Elements(threads as u64));
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{threads} threads")),
             &threads,
-            |b, &threads| {
+            |bencher, &threads| {
                 let (leaves, _, _) = make_hierarchy();
 
-                b.iter(|| {
+                bencher.iter(|| {
                     let mut handles = Vec::with_capacity(threads);
 
                     for thread in 0..threads {
