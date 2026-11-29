@@ -775,11 +775,46 @@ pub mod test_utils {
 
     use crate::observer::NopObserver;
 
+    /// Number of groups the hierarchy fixtures place under the root.
+    const GROUPS: usize = 10;
+
+    /// Number of leaves each fixture group owns.
+    const LEAVES_PER_GROUP: usize = 10;
+
+    /// Total work of every fixture leaf.
+    const LEAF_TOTAL: usize = 10;
+
     fn leaf_task() -> Task {
         Task::work(Completion::Determinate {
             completed: 0,
-            total: 10,
+            total: LEAF_TOTAL,
         })
+    }
+
+    /// Adds `GROUPS` groups under `root`, each owning `LEAVES_PER_GROUP` leaves.
+    ///
+    /// Returns the groups and the leaves. The leaves of one group are contiguous, in group order.
+    fn build_groups(root: &Progress) -> (Vec<Progress>, Vec<Progress>) {
+        let mut groups = Vec::with_capacity(GROUPS);
+        let mut leaves = Vec::with_capacity(GROUPS * LEAVES_PER_GROUP);
+
+        for _ in 0..GROUPS {
+            let group = root
+                .add_child(Task::group(), 1.0)
+                .expect("a group accepts children");
+
+            for _ in 0..LEAVES_PER_GROUP {
+                let leaf = group
+                    .add_child(leaf_task(), 1.0)
+                    .expect("a group accepts children");
+
+                leaves.push(leaf);
+            }
+
+            groups.push(group);
+        }
+
+        (groups, leaves)
     }
 
     #[doc(hidden)]
@@ -791,21 +826,7 @@ pub mod test_utils {
     pub fn make_hierarchy() -> (Arc<Vec<Progress>>, Reporter, ActionRequester) {
         let (root, reporter, requester) = Progress::new(Task::group(), Arc::new(NopObserver));
 
-        let mut leaves = Vec::with_capacity(100);
-
-        for _ in 0..10 {
-            let child = root
-                .add_child(Task::group(), 1.0)
-                .expect("a group accepts children");
-
-            for _ in 0..10 {
-                let leaf = child
-                    .add_child(leaf_task(), 1.0)
-                    .expect("a group accepts children");
-
-                leaves.push(leaf);
-            }
-        }
+        let (_groups, leaves) = build_groups(&root);
 
         (Arc::new(leaves), reporter, requester)
     }
@@ -814,29 +835,12 @@ pub mod test_utils {
     pub fn make_shared_hierarchy() -> (Arc<Vec<Progress>>, Reporter, ActionRequester) {
         let (root, reporter, requester) = Progress::new(Task::group(), Arc::new(NopObserver));
 
-        let mut groups = Vec::with_capacity(10);
-        let mut leaves = Vec::with_capacity(100);
+        let (groups, leaves) = build_groups(&root);
 
-        for _ in 0..10 {
-            let group = root
-                .add_child(Task::group(), 1.0)
-                .expect("a group accepts children");
-
-            for _ in 0..10 {
-                let leaf = group
-                    .add_child(leaf_task(), 1.0)
-                    .expect("a group accepts children");
-
-                leaves.push(leaf);
-            }
-
-            groups.push(group);
-        }
-
-        for index in 0..groups.len() {
+        for (index, chunk) in leaves.chunks(LEAVES_PER_GROUP).enumerate() {
             let next = &groups[(index + 1) % groups.len()];
 
-            for leaf in &leaves[index * 10..(index + 1) * 10] {
+            for leaf in chunk {
                 next.link(leaf, 1.0)
                     .expect("a group links a leaf of the same session");
             }
