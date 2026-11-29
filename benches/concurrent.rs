@@ -14,15 +14,15 @@ use sitrep::test_utils::make_hierarchy;
 const WRITER_STEPS: [usize; 3] = [1, 4, 8];
 const UPDATES_PER_ROUND: usize = 1_000;
 
-pub fn concurrent_reads(c: &mut Criterion) {
-    let mut group = c.benchmark_group("report(): concurrent writes");
+pub fn concurrent_reads(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("report(): concurrent writes");
 
     for writers in WRITER_STEPS {
         group.throughput(Throughput::Elements(writers as u64));
         group.bench_with_input(
             BenchmarkId::from_parameter(format!("{writers} writers")),
             &writers,
-            |b, &writers| {
+            |bencher, &writers| {
                 let (leaves, reporter, _) = make_hierarchy();
                 let barrier = Arc::new(Barrier::new(writers + 1));
                 let stop = Arc::new(AtomicBool::new(false));
@@ -48,7 +48,7 @@ pub fn concurrent_reads(c: &mut Criterion) {
                     }));
                 }
 
-                b.iter(|| {
+                bencher.iter(|| {
                     barrier.wait();
 
                     black_box(reporter.report());
